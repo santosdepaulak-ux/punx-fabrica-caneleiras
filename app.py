@@ -1717,6 +1717,14 @@ def pagina_estoque() -> None:
 
 
 def main() -> None:
+    if not banco.liberar_acesso():
+        topo()
+        st.title("Caneleiras")
+        nota(
+            "Os números da fábrica ficam só com quem está conectado na própria conta. "
+            "Nesta visita a conta não foi confirmada, então nada foi aberto e nada foi gravado."
+        )
+        return
     banco.inicializar()
     iniciar_sessao()
     st.sidebar.markdown("### Caneleiras")
@@ -1738,7 +1746,10 @@ def main() -> None:
         persistir_sessao()
         st.sidebar.markdown("---")
         resumo_lateral()
-        st.sidebar.caption("Tudo fica neste computador, no arquivo dados.sqlite, na mesma pasta do aplicativo.")
+        if banco.usar_arquivo_local():
+            st.sidebar.caption("Tudo fica neste computador, no arquivo dados.sqlite, na mesma pasta do aplicativo.")
+        else:
+            st.sidebar.caption("Estes números são desta conta. Outra pessoa não vê e não altera este painel.")
     except Exception:
         traceback.print_exc()
         aviso(

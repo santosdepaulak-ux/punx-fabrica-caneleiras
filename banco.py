@@ -1,4 +1,8 @@
-"""Persistência local em SQLite. Tudo fica no arquivo dados.sqlite."""
+"""Persistência em SQLite.
+
+No computador da fábrica, um arquivo dados.sqlite. No painel publicado,
+um arquivo por conta confirmada. Sem conta, nenhuma leitura e nenhuma gravação.
+"""
 
 from __future__ import annotations
 
@@ -7,6 +11,7 @@ from pathlib import Path
 
 import pandas as pd
 
+import acesso
 from calculos import FAIXA_SHOPEE_PADRAO
 from formato import para_nao_negativo, para_texto, vazio
 
@@ -69,9 +74,39 @@ CREATE TABLE IF NOT EXISTS estoque_outros (
 """
 
 
+def usar_arquivo_local() -> bool:
+    return not acesso.publicado()
+
+
+def liberar_acesso() -> bool:
+    """Define qual arquivo esta visita pode usar. False: não abrir nada."""
+    import streamlit as st
+
+    if not acesso.publicado():
+        st.session_state["_caminho_db"] = str(DB_PATH)
+        return True
+    sub = acesso.sub_confirmado()
+    caminho = acesso.decidir_caminho(True, sub, DB_PATH)
+    if caminho is None:
+        st.session_state.pop("_caminho_db", None)
+        return False
+    caminho.parent.mkdir(parents=True, exist_ok=True)
+    st.session_state["_caminho_db"] = str(caminho)
+    return True
+
+
 def _conectar():
-    con = sqlite3.connect(DB_PATH)
-    return con
+    if not acesso.publicado():
+        return sqlite3.connect(DB_PATH)
+    import streamlit as st
+
+    caminho = st.session_state.get("_caminho_db")
+    if not caminho:
+        raise RuntimeError("acesso")
+    destino = Path(caminho).resolve()
+    if destino == DB_PATH.resolve() or destino.parent != acesso.PASTA_CONTAS.resolve():
+        raise RuntimeError("acesso")
+    return sqlite3.connect(destino)
 
 
 def inicializar() -> None:

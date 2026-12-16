@@ -2,7 +2,7 @@
 
 Painel local para uma fábrica pequena de caneleiras acolchoadas. Cada caneleira, neste aplicativo, é uma perna de 50 cm × 45 cm (0,225 m²). Ele guarda o estoque, os custos fixos, o custo de produção e o preço sugerido para Mercado Livre, Shopee e venda direta.
 
-Os lançamentos ficam no arquivo `dados.sqlite`, na mesma pasta do aplicativo. Não há cadastro, senha nem internet obrigatória.
+No computador da fábrica, os lançamentos ficam no arquivo `dados.sqlite`, na mesma pasta do aplicativo. Não há cadastro local nem internet obrigatória. No endereço publicado, cada conta vê só os próprios números; sem conta confirmada, o painel não abre o arquivo.
 
 ## Como abrir no Windows
 
