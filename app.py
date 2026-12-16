@@ -1,9 +1,9 @@
 """Ponto de entrada do painel.
 
-No computador da fábrica: `streamlit run app.py`.
+No computador da fábrica: `python -m uvicorn app:app --host 127.0.0.1 --port 8501`.
 No endereço publicado, o servidor carrega a variável `app`.
 """
 
-import streamlit as st
+from sitio import app
 
-app = st.App("painel.py")
+__all__ = ["app"]

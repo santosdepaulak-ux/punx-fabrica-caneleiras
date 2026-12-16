@@ -7,7 +7,6 @@ publicado fica em app.py.
 from __future__ import annotations
 
 import inspect
-import traceback
 from io import BytesIO
 
 import pandas as pd
@@ -1754,7 +1753,6 @@ def main() -> None:
         else:
             st.sidebar.caption("Nesta visita os números ficam só com você. Outra pessoa não vê este painel.")
     except Exception:
-        traceback.print_exc()
         aviso(
             "Não consegui concluir esta tela. Confira os números e tente de novo. "
             "O aplicativo continua aberto e os lançamentos já gravados foram mantidos."

@@ -2,7 +2,7 @@
 
 Painel local para uma fábrica pequena de caneleiras acolchoadas. Cada caneleira, neste aplicativo, é uma perna de 50 cm × 45 cm (0,225 m²). Ele guarda o estoque, os custos fixos, o custo de produção e o preço sugerido para Mercado Livre, Shopee e venda direta.
 
-No computador da fábrica, os lançamentos ficam no arquivo `dados.sqlite`, na mesma pasta do aplicativo. Não há cadastro local nem internet obrigatória. No endereço publicado, cada conta vê só os próprios números; sem conta confirmada, o painel não abre o arquivo.
+Os lançamentos ficam no navegador deste aparelho. Outro celular ou outro computador começa com a lista em branco. Use **Baixar cópia** para guardar um arquivo e **Restaurar cópia** para trazê-lo de volta. Não há cadastro nem internet obrigatória para os cálculos.
 
 ## Como abrir no Windows
 
@@ -11,17 +11,16 @@ No computador da fábrica, os lançamentos ficam no arquivo `dados.sqlite`, na m
 3. Instale os pacotes, uma vez:
 
 ```bat
-pip install streamlit pandas openpyxl
+pip install -r requirements.txt
 ```
 
-4. Abra o painel. A variável guarda os lançamentos em `dados.sqlite` neste computador:
+4. Abra o painel:
 
 ```bat
-set FABRICA_LOCAL=1
-streamlit run app.py
+python -m uvicorn app:app --host 127.0.0.1 --port 8501
 ```
 
-5. O navegador abre em [http://localhost:8501](http://localhost:8501). Se não abrir, copie esse endereço e cole no Chrome ou no Edge.
+5. O navegador abre em [http://127.0.0.1:8501](http://127.0.0.1:8501). Se não abrir, copie esse endereço e cole no Chrome ou no Edge.
 
 Para fechar, volte ao Prompt de Comando e pressione `Ctrl+C`.
 
@@ -39,9 +38,9 @@ Para fechar, volte ao Prompt de Comando e pressione `Ctrl+C`.
 
 Referência por perna, já sugerida e editável: courvin 0,189 m; espuma D33 (20 mm) 0,132 m; EVA 5 mm 0,183 m; tecido acoplado 0,189 m; viés 2,052 m; velcro macho 0,36 m; velcro fêmea 0,36 m; cola de contato 112,5 g.
 
-## Como exportar
+## Como guardar uma cópia
 
-Em cada tabela há **Exportar CSV** e **Exportar Excel**. O CSV usa separador `;` e UTF-8 com BOM, para abrir no Excel em português. Os arquivos vão para a pasta de Downloads do navegador.
+No menu, **Baixar cópia** salva um arquivo `caneleiras.json` na pasta de Downloads. **Restaurar cópia** lê esse arquivo de volta neste navegador.
 
 ## Números
 
@@ -49,4 +48,4 @@ Nos campos de digitação, use ponto para o decimal: `1500.50` aparece nos resul
 
 ## Onde os dados ficam
 
-Tudo está em `dados.sqlite`. Copie esse arquivo para guardar uma reserva. Apagá-lo zera os lançamentos na próxima abertura; as listas sugeridas (aluguel, courvin, viés e as outras) voltam vazias de valor, prontas para preencher de novo.
+Os números ficam no navegador, neste aparelho. Baixe a cópia em JSON para ter uma reserva. Se limpar os dados do navegador, as listas sugeridas (aluguel, courvin, viés e as outras) voltam vazias de valor, prontas para preencher de novo.
