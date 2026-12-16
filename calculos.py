@@ -17,6 +17,18 @@ PECA_LARGURA_M = 0.50
 PECA_COMPRIMENTO_M = 0.45
 PECA_AREA_M2 = PECA_LARGURA_M * PECA_COMPRIMENTO_M
 
+# Consumo de referência por perna. Uma caneleira, neste painel, é uma perna.
+CONSUMO_REFERENCIA = (
+    ("Courvin", 0.189, "m"),
+    ("Espuma D33 (20 mm)", 0.132, "m"),
+    ("EVA 5 mm", 0.183, "m"),
+    ("Tecido acoplado", 0.189, "m"),
+    ("Viés", 2.052, "m"),
+    ("Velcro macho", 0.36, "m"),
+    ("Velcro fêmea", 0.36, "m"),
+    ("Cola de contato", 112.5, "g"),
+)
+
 
 def somar(valores) -> float:
     total = 0.0
@@ -87,6 +99,8 @@ def totais_vendas(linhas) -> dict:
     itens = 0.0
     faturamento = 0.0
     comissao = 0.0
+    variavel = 0.0
+    fixa = 0.0
     alguma = False
     for linha in linhas:
         if linha["faturamento"] is None:
@@ -95,16 +109,104 @@ def totais_vendas(linhas) -> dict:
         itens += float(linha["quantidade"])
         faturamento += float(linha["faturamento"])
         comissao += float(linha["comissao_total"])
+        variavel += float(linha["comissao_variavel"] or 0.0)
+        fixa += float(linha["comissao_fixa"] or 0.0)
     ticket = None if itens == 0 else faturamento / itens
+    liquido = None if not alguma else faturamento - comissao
     if not alguma:
         faturamento = 0.0
         comissao = 0.0
+        variavel = 0.0
+        fixa = 0.0
     return {
         "itens": itens,
         "faturamento": faturamento,
         "comissao": comissao,
+        "comissao_variavel": variavel,
+        "comissao_fixa": fixa,
+        "liquido": liquido,
         "ticket": ticket,
     }
+
+
+def faixa_oficial(preco):
+    """Faixa da Shopee pelo preço unitário. Devolve (rótulo, %, taxa) ou None."""
+    if preco is None:
+        return None
+    valor = float(preco)
+    if valor < 0:
+        return None
+    if valor <= 79.99:
+        return FAIXAS_SHOPEE[0]
+    if valor <= 99.99:
+        return FAIXAS_SHOPEE[1]
+    if valor <= 199.99:
+        return FAIXAS_SHOPEE[2]
+    return FAIXAS_SHOPEE[3]
+
+
+def participacao(valor, total):
+    if valor is None or total is None or float(total) <= 0:
+        return None
+    return float(valor) / float(total) * 100.0
+
+
+def cobertura(pecas, producao_dia):
+    """Dias inteiros de produção que o estoque ainda cobre, e a sobra de peças."""
+    if pecas is None or producao_dia is None or float(producao_dia) <= 0:
+        return None, None
+    pecas_num = int(pecas)
+    ritmo = int(float(producao_dia))
+    if ritmo <= 0:
+        return None, None
+    return pecas_num // ritmo, pecas_num % ritmo
+
+
+def previsao_mes(pecas, preco, margem_pct, comissao_pct=0.0, taxa_fixa=0.0, custo_peca=None):
+    if pecas is None or preco is None or float(pecas) <= 0:
+        return {
+            "pecas": pecas,
+            "faturamento": None,
+            "comissao": None,
+            "lucro": None,
+            "custo": None,
+            "liquido": None,
+        }
+    quantidade = float(pecas)
+    venda = float(preco)
+    faturamento = quantidade * venda
+    comissao = quantidade * (venda * (float(comissao_pct) / 100.0) + float(taxa_fixa or 0.0))
+    lucro = faturamento * (float(margem_pct) / 100.0)
+    custo = None if custo_peca is None else quantidade * float(custo_peca)
+    return {
+        "pecas": quantidade,
+        "faturamento": faturamento,
+        "comissao": comissao,
+        "lucro": lucro,
+        "custo": custo,
+        "liquido": faturamento - comissao,
+    }
+
+
+def novo_saldo(estoque, uso_por_peca, pecas):
+    """Devolve (saldo novo, quanto faltou). None significa que a linha não muda."""
+    if estoque is None or uso_por_peca is None or pecas is None:
+        return None, None
+    if float(pecas) <= 0 or float(uso_por_peca) < 0 or float(estoque) < 0:
+        return None, None
+    uso = float(uso_por_peca) * float(pecas)
+    saldo = float(estoque) - uso
+    if saldo < 0:
+        return 0.0, abs(saldo)
+    return saldo, 0.0
+
+
+def consumo_referencia(nome: str):
+    chave = " ".join(str(nome or "").casefold().split())
+    for material, quantidade, unidade in CONSUMO_REFERENCIA:
+        if material.casefold() == chave:
+            return quantidade, unidade
+    return None, None
 
 
 def preco_venda(custo, margem_pct, comissao_pct=0.0, taxa_fixa=0.0, canal="venda direta"):
@@ -242,6 +344,32 @@ def _conferir():
     assert abs(totais["ticket"] - 50) < 1e-9
     vazio = totais_vendas([calcular_venda(None, None, 10)])
     assert vazio["faturamento"] == 0 and vazio["ticket"] is None
+    assert vazio["liquido"] is None
+    assert abs(totais["liquido"] - 90) < 1e-9
+
+    assert faixa_oficial(50)[1] == 20.0 and faixa_oficial(50)[2] == 4.50
+    assert faixa_oficial(80)[2] == 16.00
+    assert faixa_oficial(150)[2] == 20.00
+    assert faixa_oficial(200)[2] == 26.00
+    assert faixa_oficial(None) is None
+    assert participacao(25, 100) == 25
+    assert participacao(10, 0) is None
+    assert cobertura(25, 10) == (2, 5)
+    assert cobertura(4, 0) == (None, None)
+
+    mes = previsao_mes(10, 20, 30, 10, 0, 10)
+    assert abs(mes["faturamento"] - 200) < 1e-9
+    assert abs(mes["comissao"] - 20) < 1e-9
+    assert abs(mes["lucro"] - 60) < 1e-9
+    assert abs(mes["liquido"] - 180) < 1e-9
+    assert previsao_mes(0, 20, 30)["faturamento"] is None
+
+    assert novo_saldo(10, 3, 2) == (4.0, 0.0)
+    assert novo_saldo(5, 3, 2) == (0.0, 1.0)
+    assert novo_saldo(None, 3, 2) == (None, None)
+    assert consumo_referencia("Courvin") == (0.189, "m")
+    assert consumo_referencia("  cola de contato ")[0] == 112.5
+    assert consumo_referencia("Linha") == (None, None)
 
 
 if __name__ == "__main__":
