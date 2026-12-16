@@ -90,7 +90,7 @@ def tabela(colunas, linhas, alinhamentos, rodape=None, marcas=None) -> str:
             celulas.append(f"<td{estilo}>{e(celula)}</td>")
         fim = f"<tfoot><tr>{''.join(celulas)}</tr></tfoot>"
     return (
-        "<div class='rolagem'><table><thead><tr>"
+        "<div class='rolagem'><p class='pista'>Deslize para o lado para ver o restante da tabela.</p><table><thead><tr>"
         + cabeca
         + "</tr></thead><tbody>"
         + "".join(corpo)
@@ -615,13 +615,14 @@ def miolo(est, avisos) -> str:
     conteudo = PAGINA_DE[est["pagina"]](est, avisos)
     return (
         "<div class='casca'>"
-        "<aside><p class='marca'>Caneleiras</p><p class='miudo'>Estoque, custos e preço de venda</p>"
-        f"<nav>{''.join(links)}</nav>{lateral(est)}"
+        "<div class='coluna'>"
+        f"<nav><p class='marca'>Caneleiras</p><p class='miudo nav-sub'>Estoque, custos e preço de venda</p>{''.join(links)}</nav>"
+        f"<aside class='resumo'>{lateral(est)}"
         "<p class='miudo'>Os números ficam neste navegador. Outra pessoa, em outro aparelho, não vê este painel.</p>"
         "<div class='botoes'>"
         "<button type='button' id='baixar'>Baixar cópia</button>"
         "<label class='arquivo'>Restaurar cópia<input id='restaurar' type='file' accept='application/json,.json'></label>"
-        "</div></aside>"
+        "</div></aside></div>"
         f"<main>{conteudo}</main></div>"
         f"<script type='application/json' id='dados'>{json_seguro(est)}</script>"
     )
@@ -633,11 +634,12 @@ ESTILO = """
 body { margin:0; background:var(--fundo); color:var(--tinta); font:16px/1.45 "Segoe UI", sans-serif; }
 .faixa { display:flex; justify-content:space-between; gap:16px; padding:18px 22px; background:#fff; border-bottom:1px solid var(--linha); }
 .faixa strong { display:block; color:var(--marca); }
-.casca { display:grid; grid-template-columns: 240px 1fr; min-height: calc(100vh - 74px); }
-aside { padding:18px; border-right:1px solid var(--linha); background:#fff; }
-main { padding:22px; min-width:0; }
-nav { display:flex; flex-direction:column; gap:6px; margin:14px 0; }
-button, .arquivo { font:inherit; color:var(--tinta); background:#fff; border:1px solid var(--linha); border-radius:8px; padding:8px 10px; text-align:left; cursor:pointer; }
+.casca { display:grid; grid-template-columns: 260px minmax(0, 1fr); align-items:start; min-width:0; }
+.coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:#fff; border-right:1px solid var(--linha); }
+nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 18px 8px; }
+.resumo { padding:8px 18px 18px; min-height:0; }
+main { padding:22px; min-width:0; max-width:100%; }
+button, .arquivo { font:inherit; color:var(--tinta); background:#fff; border:1px solid var(--linha); border-radius:8px; padding:10px 12px; min-height:44px; text-align:left; cursor:pointer; }
 nav button.atual { background:#595959; color:#fff; border-color:#595959; }
 h1 { margin:0 0 12px; font-size:1.7rem; }
 h2 { margin:22px 0 10px; font-size:1.15rem; }
@@ -654,7 +656,8 @@ small, .miudo { color:#666; font-size:.85rem; }
 .card h3 { margin:0 0 6px; font-size:.95rem; }
 .card strong { font-size:1.25rem; }
 .card p { margin:6px 0 0; color:#666; font-size:.85rem; }
-.rolagem { overflow:auto; background:#fff; border:1px solid var(--linha); border-radius:10px; }
+.rolagem { overflow:auto; background:#fff; border:1px solid var(--linha); border-radius:10px; max-width:100%; min-width:0; -webkit-overflow-scrolling:touch; }
+.pista { display:none; margin:0; padding:8px 10px; }
 table { width:100%; border-collapse:collapse; }
 th, td { padding:8px; border-bottom:1px solid var(--linha); vertical-align:middle; }
 th { text-align:left; font-size:.85rem; }
@@ -665,11 +668,23 @@ tr.gargalo { background:#d9d9d9; }
 .arquivo input { display:none; }
 .erro { margin:12px 22px; }
 @media (max-width: 800px) {
-  .casca { grid-template-columns: 1fr; }
-  aside { border-right:0; border-bottom:1px solid var(--linha); }
-  nav { flex-direction:row; overflow:auto; }
-  .dupla { grid-template-columns:1fr; }
-  .faixa { flex-direction:column; }
+  body { padding-bottom: env(safe-area-inset-bottom); }
+  .faixa { flex-direction:column; gap:4px; padding:14px 16px; }
+  .casca { display:flex; flex-direction:column; }
+  .coluna { display:contents; min-height:0; border:0; background:transparent; }
+  nav { position:sticky; top:0; z-index:2; flex-direction:row; width:100%; max-width:100%; min-width:0; overflow-x:auto; gap:8px; padding:8px; background:#fff; border-bottom:1px solid var(--linha); }
+  nav .marca, nav .nav-sub { display:none; }
+  nav button { flex:0 0 auto; white-space:nowrap; }
+  main, .rolagem { min-width:0; max-width:100%; }
+  main { padding:16px; }
+  .resumo { order:2; background:#fff; border-top:1px solid var(--linha); padding:16px; }
+  .dupla, .grade { grid-template-columns:1fr; }
+  .campo { max-width:none; }
+  input, select, button, .arquivo { font-size:16px; }
+  table { min-width:36rem; }
+  td input { min-width:7.5rem; }
+  .pista { display:block; }
+  h1 { font-size:1.45rem; scroll-margin-top:64px; }
 }
 """
 
@@ -694,18 +709,29 @@ function coletar() {
   document.querySelectorAll("[data-c]").forEach((el) => colocar(el.dataset.c, estado, el.value));
   return estado;
 }
+let pedido = 0;
 async function enviar(acao, extra, estado) {
+  clearTimeout(espera);
+  const meu = ++pedido;
   const corpo = estado || coletar();
   const resposta = await fetch("/calcular", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ estado: corpo, acao: acao || "salvar", extra: extra || "" })
   });
+  if (meu !== pedido) return;
   if (!resposta.ok) throw new Error("resposta");
   const pacote = await resposta.json();
+  if (meu !== pedido) return;
   document.getElementById("miolo").innerHTML = pacote.html;
   localStorage.setItem(CHAVE, JSON.stringify(pacote.estado));
   ligar();
+  const atual = document.querySelector("nav button.atual");
+  if (atual) atual.scrollIntoView({ inline: "center", block: "nearest" });
+  if (acao === "pagina") {
+    const titulo = document.querySelector("main h1");
+    if (titulo) titulo.scrollIntoView({ block: "start" });
+  }
 }
 let espera = 0;
 function ligar() {
@@ -768,7 +794,7 @@ document.addEventListener("DOMContentLoaded", () => {
 def documento(est, avisos) -> str:
     return (
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
-        "<meta name='viewport' content='width=device-width, initial-scale=1'>"
+        "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
         "<title>Caneleiras</title><style>"
         + ESTILO
         + "</style></head><body>"
