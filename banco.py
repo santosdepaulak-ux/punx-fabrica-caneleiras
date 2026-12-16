@@ -75,38 +75,74 @@ CREATE TABLE IF NOT EXISTS estoque_outros (
 
 
 def usar_arquivo_local() -> bool:
-    return not acesso.publicado()
+    return acesso.arquivo_local_pedido()
+
+
+def _id_sessao() -> str | None:
+    try:
+        from streamlit.runtime.scriptrunner import get_script_run_ctx
+
+        ctx = get_script_run_ctx()
+        if ctx is not None and getattr(ctx, "session_id", None):
+            return str(ctx.session_id)
+    except Exception:
+        return None
+    return None
 
 
 def liberar_acesso() -> bool:
     """Define qual arquivo esta visita pode usar. False: não abrir nada."""
     import streamlit as st
 
-    if not acesso.publicado():
-        st.session_state["_caminho_db"] = str(DB_PATH)
-        return True
-    sub = acesso.sub_confirmado()
-    caminho = acesso.decidir_caminho(True, sub, DB_PATH)
-    if caminho is None:
+    if acesso.publicado():
+        sub = acesso.sub_confirmado()
+        caminho = acesso.decidir_caminho(True, sub, DB_PATH)
+    elif acesso.arquivo_local_pedido():
+        caminho = acesso.decidir_caminho(
+            False, None, DB_PATH, local_explicito=True
+        )
+    else:
+        sessao = _id_sessao() or st.session_state.get("_sessao_dados")
+        if not isinstance(sessao, str) or not sessao:
+            import uuid
+
+            sessao = uuid.uuid4().hex
+            st.session_state["_sessao_dados"] = sessao
+        caminho = acesso.decidir_caminho(False, None, DB_PATH, sessao=sessao)
+    if caminho is None or (not acesso.arquivo_local_pedido() and caminho == DB_PATH):
         st.session_state.pop("_caminho_db", None)
         return False
-    caminho.parent.mkdir(parents=True, exist_ok=True)
+    if caminho != DB_PATH:
+        acesso.preparar_pasta(caminho.parent)
     st.session_state["_caminho_db"] = str(caminho)
     return True
 
 
+def _destino_permitido(caminho: Path) -> bool:
+    destino = caminho.resolve()
+    if acesso.arquivo_local_pedido() and destino == DB_PATH.resolve():
+        return True
+    try:
+        destino.relative_to(acesso.PASTA_CONTAS.resolve())
+    except ValueError:
+        return False
+    return destino != DB_PATH.resolve()
+
+
 def _conectar():
-    if not acesso.publicado():
-        return sqlite3.connect(DB_PATH)
     import streamlit as st
 
-    caminho = st.session_state.get("_caminho_db")
-    if not caminho:
+    bruto = st.session_state.get("_caminho_db")
+    if not bruto:
         raise RuntimeError("acesso")
-    destino = Path(caminho).resolve()
-    if destino == DB_PATH.resolve() or destino.parent != acesso.PASTA_CONTAS.resolve():
+    destino = Path(bruto)
+    if not _destino_permitido(destino):
         raise RuntimeError("acesso")
-    return sqlite3.connect(destino)
+    if destino.parent == acesso.PASTA_CONTAS:
+        acesso.preparar_pasta(destino.parent)
+    con = sqlite3.connect(destino)
+    acesso.proteger_arquivo(destino)
+    return con
 
 
 def inicializar() -> None:

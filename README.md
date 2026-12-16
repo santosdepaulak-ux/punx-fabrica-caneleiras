@@ -14,9 +14,10 @@ No computador da fábrica, os lançamentos ficam no arquivo `dados.sqlite`, na m
 pip install streamlit pandas openpyxl
 ```
 
-4. Abra o painel:
+4. Abra o painel. A variável guarda os lançamentos em `dados.sqlite` neste computador:
 
 ```bat
+set FABRICA_LOCAL=1
 streamlit run app.py
 ```
 

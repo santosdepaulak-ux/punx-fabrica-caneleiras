@@ -1,8 +1,8 @@
 """Quem pode abrir os números da fábrica.
 
-No computador da fábrica (`streamlit run`) há uma pessoa só, e o arquivo
-dados.sqlite continua valendo. No painel publicado, cada conta confirmada
-tem o próprio arquivo. Sem conta confirmada, nenhum arquivo é aberto.
+O arquivo único dados.sqlite só abre no computador da fábrica, quando
+FABRICA_LOCAL=1. Em qualquer outro caso cada visita tem o próprio arquivo,
+e no painel publicado isso ainda exige a conta confirmada.
 """
 
 from __future__ import annotations
@@ -21,18 +21,55 @@ def publicado() -> bool:
     return os.environ.get("NODE_ENV") == "production"
 
 
+def arquivo_local_pedido() -> bool:
+    return os.environ.get("FABRICA_LOCAL") == "1" and not publicado()
+
+
 def caminho_da_conta(sub: str, pasta: Path = PASTA_CONTAS) -> Path:
     resumo = hashlib.sha256(sub.encode("utf-8")).hexdigest()
     return pasta / f"{resumo}.sqlite"
 
 
-def decidir_caminho(em_servidor: bool, sub: str | None, arquivo_local: Path) -> Path | None:
+def caminho_da_sessao(sessao: str, pasta: Path = PASTA_CONTAS) -> Path:
+    resumo = hashlib.sha256(f"sessao:{sessao}".encode("utf-8")).hexdigest()
+    return pasta / f"s-{resumo}.sqlite"
+
+
+def decidir_caminho(
+    em_servidor: bool,
+    sub: str | None,
+    arquivo_local: Path,
+    *,
+    local_explicito: bool = False,
+    sessao: str | None = None,
+) -> Path | None:
     """None significa: não abrir arquivo nenhum."""
-    if not em_servidor:
+    if em_servidor:
+        if not sub:
+            return None
+        return caminho_da_conta(sub)
+    if local_explicito:
         return arquivo_local
-    if not sub:
+    if not sessao:
         return None
-    return caminho_da_conta(sub)
+    return caminho_da_sessao(sessao)
+
+
+def preparar_pasta(pasta: Path = PASTA_CONTAS) -> None:
+    pasta.mkdir(parents=True, exist_ok=True)
+    try:
+        pasta.chmod(0o700)
+    except OSError:
+        pass
+
+
+def proteger_arquivo(caminho: Path) -> None:
+    if not caminho.exists():
+        return
+    try:
+        caminho.chmod(0o600)
+    except OSError:
+        pass
 
 
 def _token_do_pedido() -> str | None:
@@ -60,7 +97,7 @@ def _token_do_pedido() -> str | None:
     return texto
 
 
-def _claims(token: str, verificar_expiracao: bool):
+def _claims(token: str):
     import jwt
     from jwt import PyJWKClient
 
@@ -76,7 +113,7 @@ def _claims(token: str, verificar_expiracao: bool):
         algorithms=["RS256"],
         audience=audiencia,
         issuer=emissor,
-        options={"verify_exp": verificar_expiracao},
+        options={"verify_exp": True},
     )
 
 
@@ -93,29 +130,24 @@ def _sub_dos_claims(claims) -> str | None:
 
 
 def sub_confirmado() -> str | None:
-    """Identificador da conta, ou None. Não devolve o token."""
+    """Identificador da conta, ou None. Não devolve o token.
+
+    Um token vencido não abre o arquivo, nem o valor guardado na visita.
+    """
     import streamlit as st
 
     token = _token_do_pedido()
-    guardado = st.session_state.get("_dono")
     if not token:
-        return guardado if isinstance(guardado, str) and guardado else None
+        st.session_state.pop("_dono", None)
+        return None
     try:
-        claims = _claims(token, True)
-    except Exception as exc:
-        nome = type(exc).__name__
-        if nome != "ExpiredSignatureError" or not isinstance(guardado, str) or not guardado:
-            return None
-        try:
-            claims = _claims(token, False)
-        except Exception:
-            return None
-        sub = _sub_dos_claims(claims)
-        if sub == guardado:
-            return guardado
+        claims = _claims(token)
+    except Exception:
+        st.session_state.pop("_dono", None)
         return None
     sub = _sub_dos_claims(claims)
     if not sub:
+        st.session_state.pop("_dono", None)
         return None
     st.session_state["_dono"] = sub
     return sub

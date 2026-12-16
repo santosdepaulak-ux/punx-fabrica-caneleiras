@@ -13,6 +13,7 @@ from io import BytesIO
 import pandas as pd
 import streamlit as st
 
+import acesso
 import banco
 import calculos
 import formato
@@ -1748,8 +1749,10 @@ def main() -> None:
         resumo_lateral()
         if banco.usar_arquivo_local():
             st.sidebar.caption("Tudo fica neste computador, no arquivo dados.sqlite, na mesma pasta do aplicativo.")
-        else:
+        elif acesso.publicado():
             st.sidebar.caption("Estes números são desta conta. Outra pessoa não vê e não altera este painel.")
+        else:
+            st.sidebar.caption("Nesta visita os números ficam só com você. Outra pessoa não vê este painel.")
     except Exception:
         traceback.print_exc()
         aviso(
