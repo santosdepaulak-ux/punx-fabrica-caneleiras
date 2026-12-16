@@ -1,0 +1,8 @@
+__pycache__/
+*.pyc
+.venv/
+venv/
+dados.sqlite
+dados.sqlite-wal
+dados.sqlite-shm
+.streamlit/secrets.toml
