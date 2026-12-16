@@ -1,6 +1,6 @@
 # Fábrica de caneleiras
 
-Painel local para uma fábrica pequena de caneleiras acolchoadas. Cada caneleira, neste aplicativo, é uma perna de 0,50 m × 0,45 m. Ele guarda o estoque, os custos fixos, o custo de produção e o preço sugerido para Mercado Livre, Shopee e venda direta.
+Painel local para uma fábrica pequena de caneleiras acolchoadas. Cada caneleira, neste aplicativo, é uma perna de 50 cm × 45 cm (0,225 m²). Ele guarda o estoque, os custos fixos, o custo de produção e o preço sugerido para Mercado Livre, Shopee e venda direta.
 
 Os lançamentos ficam no arquivo `dados.sqlite`, na mesma pasta do aplicativo. Não há cadastro, senha nem internet obrigatória.
 

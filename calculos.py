@@ -13,8 +13,11 @@ FAIXAS_SHOPEE = [
 ]
 FAIXA_SHOPEE_PADRAO = FAIXAS_SHOPEE[2][0]
 
-PECA_LARGURA_M = 0.50
-PECA_COMPRIMENTO_M = 0.45
+# A perna mede 50 cm × 45 cm. Em metros, para a área em m², isso é 0,50 × 0,45.
+PECA_LARGURA_CM = 50.0
+PECA_COMPRIMENTO_CM = 45.0
+PECA_LARGURA_M = PECA_LARGURA_CM / 100.0
+PECA_COMPRIMENTO_M = PECA_COMPRIMENTO_CM / 100.0
 PECA_AREA_M2 = PECA_LARGURA_M * PECA_COMPRIMENTO_M
 
 # Consumo de referência por perna. Uma caneleira, neste painel, é uma perna.

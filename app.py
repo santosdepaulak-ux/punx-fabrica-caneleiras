@@ -637,7 +637,7 @@ def topo() -> None:
             "<div class='faixa-topo'>"
             "<div><div class='marca'>Fábrica de caneleiras</div>"
             "<div class='sub'>Estoque, custos fixos e preço de cada canal</div></div>"
-            "<div class='sub'>Cada caneleira é uma perna: 0,50 m × 0,45 m</div>"
+            "<div class='sub'>Cada caneleira é uma perna: 50 cm × 45 cm</div>"
             "</div>"
         ),
         unsafe_allow_html=True,
@@ -1483,8 +1483,9 @@ def pagina_estoque() -> None:
     st.caption(
         "Referência por perna, já colocada na tabela e editável: courvin 0,189 m; espuma D33 (20 mm) 0,132 m; "
         "EVA 5 mm 0,183 m; tecido acoplado 0,189 m; viés 2,052 m; velcro macho 0,36 m; velcro fêmea 0,36 m; "
-        "cola de contato 112,5 g. Peça-base: 0,50 m × 0,45 m = 0,225 m². "
-        "Nos tecidos, o comprimento veio com o metro linear. Informe a largura do rolo, ou troque para 0,50 e 0,45 se quiser a área útil da peça."
+        "cola de contato 112,5 g. A perna mede 50 cm × 45 cm, o que dá 0,225 m². "
+        "Nos tecidos, o comprimento veio em metro linear. Informe a largura do rolo em metros. "
+        "Se quiser a área da peça, use 0,50 m (50 cm) na largura e 0,45 m (45 cm) no comprimento."
     )
 
     coluna_tecido, coluna_outros = st.columns(2)
@@ -1495,13 +1496,13 @@ def pagina_estoque() -> None:
         config.update(
             coluna_medida(
                 "Largura por peça (m)",
-                "Largura do rolo em metros, ou 0,50 m se usar a área da peça-base.",
+                "Largura do rolo em metros. A perna tem 50 cm, então a área da peça usa 0,50 m.",
             )
         )
         config.update(
             coluna_medida(
                 "Comprimento por peça (m)",
-                "Consumo linear de referência, ou 0,45 m da peça-base.",
+                "Consumo linear em metros. A perna tem 45 cm, então a área da peça usa 0,45 m.",
             )
         )
         config.update(coluna_medida("Estoque disponível (m²)", "Estoque atual em metros quadrados."))
