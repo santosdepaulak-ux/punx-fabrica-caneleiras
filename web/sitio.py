@@ -1113,7 +1113,11 @@ async def _ler_json(request: Request):
 
 
 async def inicio(request: Request):
-    persistencia.iniciar()
+    try:
+        persistencia.iniciar()
+    except OSError:
+        # Disco indisponível: ainda mostra a casca e o login; gravações falharão com aviso.
+        pass
     return PAGINA(documento())
 
 
@@ -1233,7 +1237,8 @@ async def saude(request: Request):
     return PlainTextResponse("ok")
 
 
-persistencia.iniciar()
+# Não inicia o SQLite na importação: em alguns hosts o disco do app é só leitura.
+# A pasta gravável (ou /tmp) é escolhida na primeira requisição.
 
 app = Starlette(
     routes=[

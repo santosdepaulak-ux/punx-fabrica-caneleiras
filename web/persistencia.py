@@ -17,19 +17,54 @@ from pathlib import Path
 import estado as modelo
 
 RAIZ = Path(__file__).resolve().parent
-DATA = Path(os.environ.get("FABRICA_DATA", str(RAIZ / "data"))).resolve()
-BANCO = DATA / "fabrica.sqlite"
 ITERACOES = 100_000
 SESSAO_HORAS = 24 * 14
+_DATA: Path | None = None
+
+
+def _pasta_gravavel(caminho: Path) -> bool:
+    try:
+        caminho.mkdir(parents=True, exist_ok=True)
+        teste = caminho / ".write_test"
+        teste.write_text("ok", encoding="utf-8")
+        teste.unlink(missing_ok=True)
+        return True
+    except OSError:
+        return False
+
+
+def pasta_dados() -> Path:
+    """Pasta do SQLite. Se o disco do app for só leitura, usa /tmp."""
+    global _DATA
+    if _DATA is not None:
+        return _DATA
+    candidatos = []
+    env = os.environ.get("FABRICA_DATA", "").strip()
+    if env:
+        candidatos.append(Path(env))
+    candidatos.append(RAIZ / "data")
+    candidatos.append(Path("/tmp/punx-fabrica-data"))
+    for caminho in candidatos:
+        if _pasta_gravavel(caminho):
+            _DATA = caminho.resolve()
+            return _DATA
+    # Último recurso: diretório temporário do processo.
+    import tempfile
+
+    _DATA = Path(tempfile.mkdtemp(prefix="punx-fabrica-"))
+    return _DATA
+
+
+def banco_path() -> Path:
+    return pasta_dados() / "fabrica.sqlite"
 
 
 def _segredo() -> bytes:
     bruto = os.environ.get("FABRICA_SECRET", "").strip()
     if bruto:
         return bruto.encode("utf-8")
-    # Só para desenvolvimento local. Em produção, defina FABRICA_SECRET.
-    caminho = DATA / ".segredo_dev"
-    DATA.mkdir(parents=True, exist_ok=True)
+    # Sem segredo no ambiente: arquivo local só para desenvolvimento / hospedagem efêmera.
+    caminho = pasta_dados() / ".segredo_dev"
     if caminho.is_file():
         return caminho.read_bytes()
     valor = secrets.token_bytes(32)
@@ -38,8 +73,8 @@ def _segredo() -> bytes:
 
 
 def conectar() -> sqlite3.Connection:
-    DATA.mkdir(parents=True, exist_ok=True)
-    con = sqlite3.connect(BANCO, timeout=30)
+    pasta_dados()
+    con = sqlite3.connect(banco_path(), timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=20000")
