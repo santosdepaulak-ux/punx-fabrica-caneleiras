@@ -3,3 +3,5 @@ pandas
 openpyxl
 fpdf2
 streamlit-autorefresh
+starlette
+uvicorn

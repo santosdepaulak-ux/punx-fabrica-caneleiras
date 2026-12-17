@@ -2,9 +2,12 @@
 
 Painel local para estoque, custos, preço e vendas de uma fábrica pequena de caneleiras acolchoadas. Cada caneleira é uma perna de 50 cm × 45 cm (0,50 m × 0,45 m, 0,225 m²). Um par são duas pernas.
 
-Os números ficam no arquivo `dados.sqlite`, nesta pasta. Quem abrir o painel no mesmo computador, ou no Wi-Fi da empresa, vê e grava o mesmo arquivo. Não há serviço na nuvem nem chave de API.
+Há dois jeitos de abrir:
 
-## Como abrir no Windows
+* **Na fábrica (recomendado para o dia a dia):** `streamlit run painel_local.py` — todos leem e gravam o mesmo `dados.sqlite` neste computador.
+* **No link publicado:** o site abre no navegador e guarda os números neste aparelho. Use **Baixar cópia** / **Restaurar cópia** para levar os dados de um celular para outro.
+
+## Como abrir no Windows (fábrica)
 
 1. Instale o Python 3 em [python.org](https://www.python.org/downloads/windows/). Na instalação, marque **Add python.exe to PATH**.
 2. Copie esta pasta para o computador da fábrica, por exemplo `C:\caneleiras`.
@@ -12,13 +15,13 @@ Os números ficam no arquivo `dados.sqlite`, nesta pasta. Quem abrir o painel no
 4. Instale os pacotes, uma vez:
 
 ```bat
-pip install streamlit pandas openpyxl fpdf2 streamlit-autorefresh
+pip install -r requirements.txt
 ```
 
 5. Ligue o painel para o computador e para a rede da empresa:
 
 ```bat
-streamlit run app.py --server.address 0.0.0.0 --server.port 8501
+streamlit run painel_local.py --server.address 0.0.0.0 --server.port 8501
 ```
 
 6. No computador da dona, abra [http://localhost:8501](http://localhost:8501).
