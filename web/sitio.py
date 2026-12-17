@@ -702,7 +702,7 @@ body {
 .coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:var(--sidebar); color:#fff; }
 nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 14px 12px; }
 .marca-bloco { padding:0 6px 12px; border-bottom:1px solid #2a2a2a; margin-bottom:8px; }
-.logo-nav { width:100%; max-height:120px; object-fit:contain; background:#000; border-radius:10px; display:block; margin-bottom:10px; }
+.logo-nav { width:100%; max-height:160px; object-fit:contain; object-position:center top; background:#000; border-radius:10px; display:block; margin-bottom:10px; }
 .marca { margin:0; font-weight:700; letter-spacing:.06em; color:#fff; }
 .nav-sub, .rodape-user { color:#9a9a9a !important; }
 nav button, .arquivo, .botoes > button {
