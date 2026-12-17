@@ -8,12 +8,16 @@ import json
 import calculos
 import estado as modelo
 import formato
+from pathlib import Path
+
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
-from starlette.routing import Route
+from starlette.routing import Mount, Route
+from starlette.staticfiles import StaticFiles
 
 PAGINA = HTMLResponse
+ASSETS = Path(__file__).resolve().parent / "assets"
 
 
 def e(valor) -> str:
@@ -61,10 +65,16 @@ def nota(texto) -> str:
 
 def cards(itens) -> str:
     blocos = []
-    for titulo, valor, detalhe in itens:
+    for item in itens:
+        if len(item) == 4:
+            titulo, valor, detalhe, icone = item
+        else:
+            titulo, valor, detalhe = item
+            icone = "circle-dot"
         blocos.append(
-            "<article class='card'>"
-            f"<h3>{e(titulo)}</h3><strong>{e(valor)}</strong><p>{e(detalhe)}</p></article>"
+            "<article class='card kpi'>"
+            f"<div class='topo'><i data-lucide='{e(icone)}'></i><span>{e(titulo)}</span></div>"
+            f"<strong>{e(valor)}</strong><p>{e(detalhe)}</p></article>"
         )
     return f"<div class='grade'>{''.join(blocos)}</div>"
 
@@ -162,12 +172,13 @@ def pagina_custos(est, avisos) -> str:
         )
         + cards(
             [
-                ("Total de gastos fixos por mês", formato.moeda(total), "Soma dos valores preenchidos. Em branco entra como zero."),
-                ("Gasto fixo por dia", formato.moeda(por_dia), f"Total do mês dividido por {formato.inteiro(dias)} dias."),
+                ("Total de gastos fixos por mês", formato.moeda(total), "Soma dos valores preenchidos. Em branco entra como zero.", "wallet"),
+                ("Gasto fixo por dia", formato.moeda(por_dia), f"Total do mês dividido por {formato.inteiro(dias)} dias.", "calendar"),
                 (
                     "Quanto cada caneleira carrega de fixo",
                     formato.moeda(fixo_peca),
                     "Só entra quando a produção do dia, no Painel, for pelo menos 1.",
+                    "calculator",
                 ),
             ]
         )
@@ -247,15 +258,16 @@ def pagina_ml(est, avisos) -> str:
         )
         + cards(
             [
-                ("Total de itens vendidos", formato.inteiro(totais["itens"]), "Soma das quantidades com preço preenchido."),
-                ("Total faturado", formato.moeda(totais["faturamento"]), "Quantidade × preço de cada linha."),
-                ("Total em comissões", formato.moeda(totais["comissao"]), f"Faturamento × {formato.percentual(comissao)}."),
+                ("Total de itens vendidos", formato.inteiro(totais["itens"]), "Soma das quantidades com preço preenchido.", "package"),
+                ("Total faturado", formato.moeda(totais["faturamento"]), "Quantidade × preço de cada linha.", "banknote"),
+                ("Total em comissões", formato.moeda(totais["comissao"]), f"Faturamento × {formato.percentual(comissao)}.", "percent"),
                 (
                     "Líquido depois da comissão",
                     formato.moeda(totais["liquido"]),
                     "O que sobra do faturamento depois da comissão do Mercado Livre. Ainda não desconta o custo de produção.",
+                    "circle-dollar-sign",
                 ),
-                ("Ticket médio", formato.moeda(totais["ticket"]), "Faturamento total dividido pelos itens. Fica em branco se não houver itens."),
+                ("Ticket médio", formato.moeda(totais["ticket"]), "Faturamento total dividido pelos itens. Fica em branco se não houver itens.", "tag"),
             ]
         )
     )
@@ -322,34 +334,39 @@ def pagina_shopee(est, avisos) -> str:
         + aviso_faixa
         + cards(
             [
-                ("Total de itens vendidos", formato.inteiro(totais["itens"]), "Soma das quantidades com preço preenchido."),
-                ("Total faturado", formato.moeda(totais["faturamento"]), "Quantidade × preço de cada linha."),
+                ("Total de itens vendidos", formato.inteiro(totais["itens"]), "Soma das quantidades com preço preenchido.", "package"),
+                ("Total faturado", formato.moeda(totais["faturamento"]), "Quantidade × preço de cada linha.", "banknote"),
                 (
                     "Total em comissões",
                     formato.moeda(totais["comissao"]),
                     "Comissão variável (faturamento × %) mais a taxa fixa × quantidade.",
+                    "percent",
                 ),
                 (
                     "Líquido depois da comissão",
                     formato.moeda(totais["liquido"]),
                     "Faturamento menos a comissão total. Ainda não desconta o custo de produção.",
+                    "circle-dollar-sign",
                 ),
-                ("Ticket médio", formato.moeda(totais["ticket"]), "Faturamento total dividido pelos itens."),
+                ("Ticket médio", formato.moeda(totais["ticket"]), "Faturamento total dividido pelos itens.", "tag"),
             ]
         )
     )
 
 
-def card_preco(titulo, preco, lucro, comissao, mensagem, detalhe) -> str:
+def card_preco(titulo, preco, lucro, comissao, mensagem, detalhe, icone="tag") -> str:
     if mensagem:
-        miolo = f"<p>{e(mensagem)}</p>"
+        corpo = f"<p>{e(mensagem)}</p>"
     else:
-        miolo = (
+        corpo = (
             f"<strong>{e(formato.moeda(preco))}</strong>"
             f"<p>Lucro na peça: {e(formato.moeda(lucro))}</p>"
             f"<p>Comissão na peça: {e(formato.moeda(comissao))}</p>"
         )
-    return f"<article class='card preco'><h3>{e(titulo)}</h3>{miolo}<p>{e(detalhe)}</p></article>"
+    return (
+        f"<article class='card kpi preco'><div class='topo'><i data-lucide='{e(icone)}'></i>"
+        f"<span>{e(titulo)}</span></div>{corpo}<p>{e(detalhe)}</p></article>"
+    )
 
 
 def pagina_painel(est, avisos) -> str:
@@ -430,14 +447,14 @@ def pagina_painel(est, avisos) -> str:
         )
         + cards(
             [
-                ("Gastos fixos por mês", valor(custos["fixo_mes"]), "Soma da tela Custos fixos."),
-                ("Gasto fixo por dia", valor(custos["fixo_dia"]), f"Fixo do mês dividido por {formato.inteiro(est['dias_mes'])} dias."),
-                ("Custo de materiais por dia", valor(custos["materiais_dia"]), "Soma de consumo × custo unitário."),
-                ("Custo total por dia", valor(custos["total_dia"]), "Gasto fixo do dia + materiais do dia."),
-                ("Custo total por mês", valor(custos["total_mes"]), "Custo total do dia × dias do rateio."),
-                ("Custo de materiais por caneleira", valor(custos["material_peca"]), "Materiais do dia divididos pela produção."),
-                ("Custo fixo rateado por caneleira", valor(custos["fixo_peca"]), "Gasto fixo do dia dividido pela produção."),
-                ("Custo total de produção por caneleira", valor(custos["total_peca"]), "Custo fixo da peça + material da peça."),
+                ("Gastos fixos por mês", valor(custos["fixo_mes"]), "Soma da tela Custos fixos.", "wallet"),
+                ("Gasto fixo por dia", valor(custos["fixo_dia"]), f"Fixo do mês dividido por {formato.inteiro(est['dias_mes'])} dias.", "calendar"),
+                ("Custo de materiais por dia", valor(custos["materiais_dia"]), "Soma de consumo × custo unitário.", "layers"),
+                ("Custo total por dia", valor(custos["total_dia"]), "Gasto fixo do dia + materiais do dia.", "calculator"),
+                ("Custo total por mês", valor(custos["total_mes"]), "Custo total do dia × dias do rateio.", "chart-column"),
+                ("Custo de materiais por caneleira", valor(custos["material_peca"]), "Materiais do dia divididos pela produção.", "scissors"),
+                ("Custo fixo rateado por caneleira", valor(custos["fixo_peca"]), "Gasto fixo do dia dividido pela produção.", "split"),
+                ("Custo total de produção por caneleira", valor(custos["total_peca"]), "Custo fixo da peça + material da peça.", "badge-dollar-sign"),
             ]
         )
         + aviso_custo
@@ -461,6 +478,7 @@ def pagina_painel(est, avisos) -> str:
             ml[2],
             ml[3],
             f"Preço = custo da caneleira ÷ (1 − margem − comissão). Comissão aproximada = preço × {formato.percentual(est['comissao_ml'])}.",
+            "store",
         )
         + card_preco(
             "Shopee",
@@ -469,6 +487,7 @@ def pagina_painel(est, avisos) -> str:
             shopee[2],
             shopee[3],
             f"Preço = (custo + taxa fixa) ÷ (1 − margem − comissão). Comissão aproximada = preço × {formato.percentual(est['comissao_shopee'])} + {formato.moeda(est['taxa_fixa_shopee'])}.",
+            "shopping-bag",
         )
         + card_preco(
             "Venda direta",
@@ -477,6 +496,7 @@ def pagina_painel(est, avisos) -> str:
             direta[2],
             direta[3],
             "Sem comissão. Preço = custo da caneleira ÷ (1 − margem).",
+            "hand-coins",
         )
         + "</div>"
         + "<h2>Previsão do mês, se vender tudo o que produzir</h2>"
@@ -586,6 +606,7 @@ def pagina_estoque(est, avisos) -> str:
                     "Estoque em m²",
                     formato.medida(area_rolo) if area_rolo is not None else "—",
                     "Copie este número para a coluna Estoque disponível (m²).",
+                    "ruler",
                 )
             ]
         )
@@ -607,77 +628,182 @@ PAGINA_DE = {
 }
 
 
+ICONES_MENU = {
+    "Custos fixos": "wallet",
+    "Mercado Livre": "store",
+    "Shopee": "shopping-bag",
+    "Painel": "layout-dashboard",
+    "Estoque": "package",
+}
+
+
 def miolo(est, avisos) -> str:
     links = []
     for nome in modelo.PAGINAS:
         atual = " class='atual'" if nome == est["pagina"] else ""
-        links.append(f"<button type='button' data-acao='pagina' data-extra='{e(nome)}'{atual}>{e(nome)}</button>")
+        icone = ICONES_MENU.get(nome, "circle")
+        links.append(
+            f"<button type='button' data-acao='pagina' data-extra='{e(nome)}'{atual}>"
+            f"<i data-lucide='{e(icone)}'></i><span>{e(nome)}</span></button>"
+        )
     conteudo = PAGINA_DE[est["pagina"]](est, avisos)
     return (
-        "<div class='casca'>"
+        "<div class='casca entra'>"
         "<div class='coluna'>"
-        f"<nav><p class='marca'>Caneleiras</p><p class='miudo nav-sub'>Estoque, custos e preço de venda</p>{''.join(links)}</nav>"
+        "<nav>"
+        "<div class='marca-bloco'>"
+        "<img class='logo-nav' src='/assets/logo.jpg' alt='PUNX FIGHT'>"
+        "<p class='marca'>PUNX FIGHT</p>"
+        "<p class='miudo nav-sub'>Caneleiras · estoque, custos e preço</p>"
+        "</div>"
+        f"{''.join(links)}"
+        "<button type='button' id='sair' class='sair'>"
+        "<i data-lucide='log-out'></i><span>Sair</span></button>"
+        "<p class='miudo rodape-user' id='quem-esta'></p>"
+        "</nav>"
         f"<aside class='resumo'>{lateral(est)}"
         "<p class='miudo'>Os números ficam neste navegador. Outra pessoa, em outro aparelho, não vê este painel.</p>"
         "<div class='botoes'>"
-        "<button type='button' id='baixar'>Baixar cópia</button>"
-        "<label class='arquivo'>Restaurar cópia<input id='restaurar' type='file' accept='application/json,.json'></label>"
+        "<button type='button' id='baixar'><i data-lucide='download'></i> Baixar cópia</button>"
+        "<label class='arquivo'><i data-lucide='upload'></i> Restaurar cópia"
+        "<input id='restaurar' type='file' accept='application/json,.json'></label>"
         "</div></aside></div>"
-        f"<main>{conteudo}</main></div>"
+        f"<main class='entra'>{conteudo}</main></div>"
         f"<script type='application/json' id='dados'>{json_seguro(est)}</script>"
     )
 
 
 ESTILO = """
-:root { color-scheme: light; --tinta:#111111; --linha:#E6E6E6; --fundo:#FFFFFF; --marca:#C8102E; }
+:root {
+  color-scheme: light;
+  --tinta:#111111; --linha:#E6E6E6; --fundo:#FFFFFF; --marca:#C8102E;
+  --marca-escura:#8E0B20; --marca-clara:#FDECEA; --secundario:#6B6B6B; --sidebar:#111111;
+}
 * { box-sizing: border-box; }
-body { margin:0; background:var(--fundo); color:var(--tinta); font:16px/1.45 "Segoe UI", sans-serif; }
-.faixa { display:flex; justify-content:space-between; gap:16px; padding:18px 22px; background:#fff; border-bottom:1px solid var(--linha); }
-.faixa strong { display:block; color:var(--marca); }
-.casca { display:grid; grid-template-columns: 260px minmax(0, 1fr); align-items:start; min-width:0; }
-.coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:#fff; border-right:1px solid var(--linha); }
-nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 18px 8px; }
-.resumo { padding:8px 18px 18px; min-height:0; }
+@keyframes entra { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
+@keyframes sobe { from { opacity:0; transform:translateY(16px) scale(.98); } to { opacity:1; transform:none; } }
+body {
+  margin:0; background:
+    radial-gradient(1200px 500px at 10% -10%, rgba(200,16,46,.08), transparent 55%),
+    radial-gradient(900px 400px at 100% 0%, rgba(17,17,17,.06), transparent 50%),
+    var(--fundo);
+  color:var(--tinta); font:16px/1.45 "Segoe UI", system-ui, sans-serif;
+}
+.entra { animation: entra .22s ease; }
+.faixa {
+  display:flex; justify-content:space-between; align-items:center; gap:16px;
+  padding:14px 22px; background:#111; color:#fff; border-bottom:3px solid var(--marca);
+}
+.faixa-marca { display:flex; align-items:center; gap:14px; min-width:0; }
+.faixa img { height:52px; width:auto; display:block; border-radius:8px; background:#000; }
+.faixa strong { display:block; color:#fff; letter-spacing:.04em; }
+.faixa span, .faixa .lado { color:#cfcfcf; font-size:.92rem; }
+.casca { display:grid; grid-template-columns: 272px minmax(0, 1fr); align-items:start; min-width:0; }
+.coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:var(--sidebar); color:#fff; }
+nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 14px 12px; }
+.marca-bloco { padding:0 6px 12px; border-bottom:1px solid #2a2a2a; margin-bottom:8px; }
+.logo-nav { width:100%; max-height:120px; object-fit:contain; background:#000; border-radius:10px; display:block; margin-bottom:10px; }
+.marca { margin:0; font-weight:700; letter-spacing:.06em; color:#fff; }
+.nav-sub, .rodape-user { color:#9a9a9a !important; }
+nav button, .arquivo, .botoes > button {
+  display:flex; align-items:center; gap:10px; width:100%; font:inherit; color:#fff; background:#1a1a1a;
+  border:1px solid #2a2a2a; border-radius:11px; padding:11px 12px; min-height:44px; text-align:left; cursor:pointer;
+  transition: transform .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease;
+}
+nav button svg, .arquivo svg, .botoes > button svg, .topo svg { width:18px; height:18px; flex:0 0 auto; }
+nav button:hover, .arquivo:hover, .botoes > button:hover {
+  transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0,0,0,.28); border-color:var(--marca);
+}
+nav button.atual {
+  background:var(--marca); border-color:var(--marca-escura);
+  box-shadow: inset 3px 0 0 #fff, 0 8px 18px rgba(200,16,46,.28);
+}
+nav button.sair { margin-top:10px; background:#000; }
+.resumo { padding:8px 18px 18px; min-height:0; color:#fff; border-top:1px solid #2a2a2a; }
+.resumo h2, .resumo strong, .resumo .par { color:#fff; }
+.resumo .miudo { color:#9a9a9a; }
 main { padding:22px; min-width:0; max-width:100%; }
-button, .arquivo { font:inherit; color:var(--tinta); background:#fff; border:1px solid var(--linha); border-radius:8px; padding:10px 12px; min-height:44px; text-align:left; cursor:pointer; }
-nav button.atual { background:#C8102E; color:#fff; border-color:#8E0B20; }
-h1 { margin:0 0 12px; font-size:1.7rem; }
+main button, main .arquivo {
+  color:var(--tinta); background:#fff; border:1px solid var(--linha); width:auto;
+}
+main button:hover, main .arquivo:hover { box-shadow: 0 8px 18px rgba(17,17,17,.12); border-color:var(--marca); color:var(--tinta); }
+h1 { margin:0 0 12px; font-size:1.7rem; letter-spacing:-.02em; }
 h2 { margin:22px 0 10px; font-size:1.15rem; }
-.nota, .aviso { background:#fff; border:1px solid var(--linha); border-radius:10px; padding:12px 14px; }
-.aviso { background:#FDECEA; border-color:#C8102E; margin-bottom:12px; }
+.nota, .aviso {
+  background:#fff; border:1px solid var(--linha); border-radius:12px; padding:12px 14px;
+  box-shadow: 0 8px 24px rgba(17,17,17,.04);
+}
+.aviso { background:var(--marca-clara); border-color:var(--marca); margin-bottom:12px; }
 .campo { display:flex; flex-direction:column; gap:4px; margin:12px 0; max-width:420px; }
 .campo span { font-weight:600; }
-input, select { font:inherit; color:var(--tinta); background:#fff; border:1px solid var(--linha); border-radius:8px; padding:8px; width:100%; }
+input, select {
+  font:inherit; color:var(--tinta); background:#fff; border:1px solid var(--linha);
+  border-radius:10px; padding:10px 12px; width:100%; transition: border-color .18s ease, box-shadow .18s ease;
+}
+input:focus, select:focus { outline:none; border-color:var(--marca); box-shadow:0 0 0 3px rgba(200,16,46,.12); }
 input.largo { min-width: 180px; }
-small, .miudo { color:#666; font-size:.85rem; }
+small, .miudo { color:var(--secundario); font-size:.85rem; }
 .dupla { display:grid; grid-template-columns:1fr 1fr; gap:12px; }
-.grade { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px; margin-top:14px; }
-.card { background:#fff; border:1px solid var(--linha); border-radius:10px; padding:12px; }
+.grade { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-top:14px; }
+.card {
+  background:#fff; border:1px solid var(--linha); border-radius:12px; padding:14px;
+  box-shadow: 0 10px 24px rgba(17,17,17,.05); transition: transform .18s ease, box-shadow .18s ease;
+}
+.kpi:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(17,17,17,.08); }
+.kpi .topo { display:flex; align-items:center; gap:8px; color:var(--marca); font-weight:600; font-size:.92rem; margin-bottom:6px; }
 .card h3 { margin:0 0 6px; font-size:.95rem; }
-.card strong { font-size:1.25rem; }
-.card p { margin:6px 0 0; color:#666; font-size:.85rem; }
-.rolagem { overflow:auto; background:#fff; border:1px solid var(--linha); border-radius:10px; max-width:100%; min-width:0; -webkit-overflow-scrolling:touch; }
+.card strong { display:block; font-size:1.45rem; line-height:1.15; color:#111; }
+.card p { margin:6px 0 0; color:var(--secundario); font-size:.85rem; }
+.rolagem { overflow:auto; background:#fff; border:1px solid var(--linha); border-radius:12px; max-width:100%; min-width:0; -webkit-overflow-scrolling:touch; }
 .pista { display:none; margin:0; padding:8px 10px; }
 table { width:100%; border-collapse:collapse; }
 th, td { padding:8px; border-bottom:1px solid var(--linha); vertical-align:middle; }
 th { text-align:left; font-size:.85rem; background:#111; color:#fff; }
 td.num, th:nth-child(n+2) { text-align:right; }
-tr.gargalo { background:#FDECEA; }
+tr.gargalo { background:var(--marca-clara); }
 .botoes { display:flex; flex-wrap:wrap; gap:8px; margin:10px 0; }
 .par { display:flex; justify-content:space-between; gap:8px; margin:8px 0; }
 .arquivo input { display:none; }
 .erro { margin:12px 22px; }
+#porta { min-height: 70vh; }
+.login-fundo {
+  min-height: calc(100vh - 84px); display:grid; place-items:center; padding:24px 16px;
+  animation: entra .25s ease;
+}
+.login-card {
+  width:min(420px, 100%); background:#fff; border:1px solid #111; border-radius:14px;
+  padding:28px 24px 22px; box-shadow: 0 18px 40px rgba(17,17,17,.12); animation: sobe .28s ease;
+}
+.login-card img { display:block; width:min(220px, 70%); margin:0 auto 14px; border-radius:10px; background:#000; }
+.login-card h1 { text-align:center; font-size:1.45rem; margin:0 0 6px; }
+.login-card .subtitulo { text-align:center; color:var(--secundario); margin:0 0 18px; }
+.login-card .campo-ico { position:relative; }
+.login-card .campo-ico svg {
+  position:absolute; left:12px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--marca);
+}
+.login-card .campo-ico input { padding-left:40px; }
+.btn-entrar {
+  width:100%; margin-top:8px; background:var(--marca) !important; color:#fff !important;
+  border-color:var(--marca-escura) !important; justify-content:center; font-weight:700;
+}
+.login-card .msg { color:var(--marca); min-height:1.2em; margin:8px 0 0; font-size:.92rem; }
+.login-card .rodape { text-align:center; margin-top:16px; color:var(--secundario); font-size:.85rem; }
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
-  .faixa { flex-direction:column; gap:4px; padding:14px 16px; }
+  .faixa { flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; }
+  .faixa img { height:44px; }
   .casca { display:flex; flex-direction:column; }
   .coluna { display:contents; min-height:0; border:0; background:transparent; }
-  nav { position:sticky; top:0; z-index:2; flex-direction:row; width:100%; max-width:100%; min-width:0; overflow-x:auto; gap:8px; padding:8px; background:#fff; border-bottom:1px solid var(--linha); }
-  nav .marca, nav .nav-sub { display:none; }
-  nav button { flex:0 0 auto; white-space:nowrap; }
+  nav {
+    position:sticky; top:0; z-index:2; flex-direction:row; width:100%; max-width:100%; min-width:0;
+    overflow-x:auto; gap:8px; padding:8px; background:#111; border-bottom:1px solid #2a2a2a;
+  }
+  .marca-bloco, .rodape-user, nav .sair span { display:none; }
+  nav button { flex:0 0 auto; white-space:nowrap; width:auto; }
+  nav button.sair { margin-top:0; }
   main, .rolagem { min-width:0; max-width:100%; }
   main { padding:16px; }
-  .resumo { order:2; background:#fff; border-top:1px solid var(--linha); padding:16px; }
+  .resumo { order:2; background:#111; border-top:1px solid #2a2a2a; padding:16px; }
   .dupla, .grade { grid-template-columns:1fr; }
   .campo { max-width:none; }
   input, select, button, .arquivo { font-size:16px; }
@@ -690,6 +816,11 @@ tr.gargalo { background:#FDECEA; }
 
 ROTEIRO = r"""
 const CHAVE = "caneleiras-painel-v1";
+const CHAVE_USERS = "punx-usuarios-v1";
+const CHAVE_SESSAO = "punx-sessao-v1";
+function icones() {
+  if (window.lucide && lucide.createIcons) lucide.createIcons();
+}
 function dados() {
   return JSON.parse(document.getElementById("dados").textContent);
 }
@@ -709,6 +840,119 @@ function coletar() {
   document.querySelectorAll("[data-c]").forEach((el) => colocar(el.dataset.c, estado, el.value));
   return estado;
 }
+function lerUsuarios() {
+  try { return JSON.parse(localStorage.getItem(CHAVE_USERS) || "[]"); }
+  catch (e) { return []; }
+}
+function gravarUsuarios(lista) {
+  localStorage.setItem(CHAVE_USERS, JSON.stringify(lista));
+}
+function sessao() {
+  try { return JSON.parse(localStorage.getItem(CHAVE_SESSAO) || "null"); }
+  catch (e) { return null; }
+}
+function gravarSessao(conta) {
+  if (!conta) localStorage.removeItem(CHAVE_SESSAO);
+  else localStorage.setItem(CHAVE_SESSAO, JSON.stringify(conta));
+}
+function bufHex(buf) {
+  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
+}
+async function hashSenha(senha, saltHex) {
+  const enc = new TextEncoder();
+  const salt = saltHex
+    ? Uint8Array.from(saltHex.match(/.{1,2}/g).map((x) => parseInt(x, 16)))
+    : crypto.getRandomValues(new Uint8Array(16));
+  const base = await crypto.subtle.importKey("raw", enc.encode(senha), "PBKDF2", false, ["deriveBits"]);
+  const bits = await crypto.subtle.deriveBits(
+    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
+    base,
+    256
+  );
+  return { salt: bufHex(salt), hash: bufHex(bits) };
+}
+async function conferirSenha(senha, salt, hash) {
+  const tent = await hashSenha(senha, salt);
+  return tent.hash === hash;
+}
+function telaLogin(modoCriar) {
+  const titulo = modoCriar ? "Criar administrador" : "Entrar";
+  const sub = modoCriar
+    ? "Primeiro acesso neste aparelho. Escolha usuário e senha do administrador."
+    : "Estoque, custos e preço das caneleiras PUNX FIGHT.";
+  const extra = modoCriar
+    ? `<label class="campo"><span>Nome</span><div class="campo-ico"><i data-lucide="badge-check"></i>
+       <input id="login-nome" autocomplete="name" placeholder="Seu nome"></div></label>`
+    : "";
+  return `<div class="login-fundo"><div class="login-card">
+    <img src="/assets/logo.jpg" alt="PUNX FIGHT">
+    <h1>${titulo}</h1>
+    <p class="subtitulo">${sub}</p>
+    ${extra}
+    <label class="campo"><span>Usuário</span><div class="campo-ico"><i data-lucide="user"></i>
+      <input id="login-user" autocomplete="username" placeholder="usuario"></div></label>
+    <label class="campo"><span>Senha</span><div class="campo-ico"><i data-lucide="lock"></i>
+      <input id="login-pass" type="password" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="••••"></div></label>
+    <button type="button" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> ${modoCriar ? "Criar e entrar" : "Entrar"}</button>
+    <p class="msg" id="login-msg"></p>
+    <p class="rodape">PUNX FIGHT · caneleiras · versão 1.0</p>
+  </div></div>`;
+}
+async function aoEntrar(modoCriar) {
+  const msg = document.getElementById("login-msg");
+  const login = (document.getElementById("login-user").value || "").trim().toLowerCase();
+  const senha = document.getElementById("login-pass").value || "";
+  const nome = (document.getElementById("login-nome")?.value || "").trim() || login;
+  if (!login || senha.length < 4) {
+    msg.textContent = "Informe usuário e senha com pelo menos 4 caracteres.";
+    return;
+  }
+  let lista = lerUsuarios();
+  if (modoCriar) {
+    if (lista.length) { msg.textContent = "Já existe administrador neste aparelho."; return; }
+    const { salt, hash } = await hashSenha(senha);
+    lista = [{ login, nome, salt, hash, perfil: "admin", ativo: true }];
+    gravarUsuarios(lista);
+    gravarSessao({ login, nome, perfil: "admin" });
+    await abrirPainel();
+    return;
+  }
+  const conta = lista.find((u) => u.login === login && u.ativo !== false);
+  if (!conta || !(await conferirSenha(senha, conta.salt, conta.hash))) {
+    msg.textContent = "Usuário ou senha incorretos.";
+    return;
+  }
+  gravarSessao({ login: conta.login, nome: conta.nome, perfil: conta.perfil });
+  await abrirPainel();
+}
+function mostrarLogin() {
+  const porta = document.getElementById("porta");
+  const lista = lerUsuarios();
+  porta.innerHTML = telaLogin(!lista.length);
+  icones();
+  document.getElementById("btn-entrar").addEventListener("click", () => {
+    aoEntrar(!lista.length).catch(() => {
+      document.getElementById("login-msg").textContent = "Não consegui entrar. Tente de novo.";
+    });
+  });
+  document.getElementById("login-pass").addEventListener("keydown", (ev) => {
+    if (ev.key === "Enter") document.getElementById("btn-entrar").click();
+  });
+}
+async function abrirPainel() {
+  const porta = document.getElementById("porta");
+  const falha = document.getElementById("falha");
+  if (falha) falha.hidden = true;
+  const guardado = localStorage.getItem(CHAVE);
+  if (guardado) {
+    try {
+      await enviar("salvar", "", JSON.parse(guardado));
+      return;
+    } catch (e) {}
+  }
+  porta.innerHTML = document.getElementById("painel-inicial").innerHTML;
+  ligar();
+}
 let pedido = 0;
 async function enviar(acao, extra, estado) {
   clearTimeout(espera);
@@ -723,7 +967,8 @@ async function enviar(acao, extra, estado) {
   if (!resposta.ok) throw new Error("resposta");
   const pacote = await resposta.json();
   if (meu !== pedido) return;
-  document.getElementById("miolo").innerHTML = pacote.html;
+  const porta = document.getElementById("porta");
+  porta.innerHTML = pacote.html;
   localStorage.setItem(CHAVE, JSON.stringify(pacote.estado));
   ligar();
   const atual = document.querySelector("nav button.atual");
@@ -735,6 +980,54 @@ async function enviar(acao, extra, estado) {
 }
 let espera = 0;
 function ligar() {
+  icones();
+  const quem = sessao();
+  const elQuem = document.getElementById("quem-esta");
+  if (elQuem && quem) elQuem.textContent = `${quem.nome} · ${quem.perfil}`;
+  const sair = document.getElementById("sair");
+  if (sair) sair.addEventListener("click", () => { gravarSessao(null); mostrarLogin(); });
+  if (quem && quem.perfil !== "admin") {
+    document.querySelectorAll('input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], select[data-acao="faixa_shopee"]').forEach((el) => {
+      el.disabled = true;
+    });
+  } else if (quem && quem.perfil === "admin") {
+    const resumo = document.querySelector("aside.resumo");
+    if (resumo && !document.getElementById("box-usuarios")) {
+      const box = document.createElement("div");
+      box.id = "box-usuarios";
+      box.innerHTML = `<h2>Usuários</h2>
+        <p class="miudo">Operador lança números; só admin muda taxas.</p>
+        <label class="campo"><span>Nome</span><input id="novo-nome"></label>
+        <label class="campo"><span>Login</span><input id="novo-login"></label>
+        <label class="campo"><span>Senha</span><input id="novo-senha" type="password"></label>
+        <button type="button" id="btn-novo-op"><i data-lucide="user-plus"></i> Adicionar operador</button>
+        <p class="miudo" id="msg-op"></p>`;
+      resumo.appendChild(box);
+      icones();
+      document.getElementById("btn-novo-op").addEventListener("click", async () => {
+        const msg = document.getElementById("msg-op");
+        const nome = (document.getElementById("novo-nome").value || "").trim();
+        const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
+        const senha = document.getElementById("novo-senha").value || "";
+        if (!nome || !login || senha.length < 4) {
+          msg.textContent = "Preencha nome, login e senha (mín. 4).";
+          return;
+        }
+        const lista = lerUsuarios();
+        if (lista.some((u) => u.login === login)) {
+          msg.textContent = "Já existe este login.";
+          return;
+        }
+        const { salt, hash } = await hashSenha(senha);
+        lista.push({ login, nome, salt, hash, perfil: "operador", ativo: true });
+        gravarUsuarios(lista);
+        msg.textContent = "Operador criado neste aparelho.";
+        document.getElementById("novo-nome").value = "";
+        document.getElementById("novo-login").value = "";
+        document.getElementById("novo-senha").value = "";
+      });
+    }
+  }
   document.querySelectorAll("[data-acao]").forEach((el) => {
     const evento = el.tagName === "SELECT" ? "change" : "click";
     el.addEventListener(evento, () => {
@@ -777,32 +1070,37 @@ function falha() {
   if (aviso) aviso.hidden = false;
 }
 document.addEventListener("DOMContentLoaded", () => {
-  const guardado = localStorage.getItem(CHAVE);
-  if (!guardado) {
-    ligar();
+  icones();
+  if (!sessao()) {
+    mostrarLogin();
     return;
   }
-  try {
-    enviar("salvar", "", JSON.parse(guardado)).catch(() => ligar());
-  } catch (erro) {
-    ligar();
-  }
+  abrirPainel().catch(() => mostrarLogin());
 });
 """
 
 
 def documento(est, avisos) -> str:
+    painel = miolo(est, avisos)
     return (
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
-        "<title>Caneleiras</title><style>"
+        "<title>PUNX FIGHT · Caneleiras</title>"
+        "<script src='https://unpkg.com/lucide@0.469.0'></script>"
+        "<style>"
         + ESTILO
         + "</style></head><body>"
-        "<header class='faixa'><div><strong>Fábrica de caneleiras</strong>"
-        "<span>Estoque, custos fixos e preço de cada canal</span></div>"
-        "<div>Cada caneleira é uma perna: 50 cm × 45 cm</div></header>"
+        "<header class='faixa'>"
+        "<div class='faixa-marca'>"
+        "<img src='/assets/logo.jpg' alt='PUNX FIGHT'>"
+        "<div><strong>PUNX FIGHT</strong>"
+        "<span>Caneleiras · estoque, custos e preço</span></div></div>"
+        "<div class='lado'>1 caneleira = 1 perna 50 cm × 45 cm · 1 par = 2 pernas</div>"
+        "</header>"
         "<p id='falha' class='erro aviso' hidden>Não consegui concluir esta conta. Confira os números e tente de novo.</p>"
-        f"<div id='miolo'>{miolo(est, avisos)}</div><script>{ROTEIRO}</script></body></html>"
+        "<div id='porta'></div>"
+        f"<template id='painel-inicial'>{painel}</template>"
+        f"<script>{ROTEIRO}</script></body></html>"
     )
 
 
@@ -852,5 +1150,6 @@ app = Starlette(
         Route("/", inicio),
         Route("/calcular", calcular, methods=["POST"]),
         Route("/saude", saude),
+        Mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets"),
     ]
 )

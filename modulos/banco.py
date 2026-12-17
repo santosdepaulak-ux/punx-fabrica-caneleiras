@@ -135,7 +135,7 @@ def _backup_se_preciso() -> None:
 
 def _config_padrao() -> dict:
     return {
-        "empresa": "Fábrica de caneleiras",
+        "empresa": "PUNX FIGHT",
         "dias_mes": "30",
         "margem": "0.30",
         "comissao_ml": "0.105",
