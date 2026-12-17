@@ -807,10 +807,15 @@ def documento(est, avisos) -> str:
 
 
 def _escrita_permitida(request: Request) -> bool:
-    origem = request.headers.get("sec-fetch-site")
-    if origem is None:
-        return True
-    return origem in {"same-origin", "none"}
+    # Navegadores atuais enviam Sec-Fetch-Site; aceita same-origin ou none.
+    # Sem o cabeçalho, só segue se Origin existir e não for "null".
+    site = request.headers.get("sec-fetch-site")
+    if site is not None:
+        return site in {"same-origin", "none"}
+    origem = request.headers.get("origin")
+    if not origem or origem.strip().lower() == "null":
+        return False
+    return True
 
 
 async def inicio(request: Request):
