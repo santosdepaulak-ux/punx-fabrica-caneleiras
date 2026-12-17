@@ -1,0 +1,16 @@
+services:
+  painel:
+    build: .
+    ports:
+      - "8501:8501"
+    environment:
+      # Gere um texto longo e aleatório e mantenha em segredo.
+      FABRICA_SECRET: ${FABRICA_SECRET:-troque-esta-chave-antes-de-publicar}
+      # 1 se o site abrir em https://
+      FABRICA_HTTPS: ${FABRICA_HTTPS:-0}
+      FABRICA_DATA: /data
+      PORT: 8501
+    volumes:
+      # Números, logins e sessões ficam aqui e sobrevivem a reinícios.
+      - ./dados_hospedagem:/data
+    restart: unless-stopped

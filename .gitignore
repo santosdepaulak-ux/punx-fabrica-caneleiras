@@ -6,5 +6,11 @@ dados.sqlite
 dados.sqlite-wal
 dados.sqlite-shm
 dados_backup_*.db
+dados_hospedagem/
+web/data/*
+!web/data/.gitignore
+data/*
+!data/.gitignore
+.env
 relatorios/*.pdf
 .streamlit/secrets.toml

@@ -1,6 +1,6 @@
-"""Números da fábrica, sem banco compartilhado.
+"""Números da fábrica: leitura, limites e cálculos.
 
-Cada navegador guarda o próprio painel. Este módulo só lê, limita e calcula.
+A gravação compartilhada fica em persistencia.py (SQLite no servidor).
 """
 
 from __future__ import annotations

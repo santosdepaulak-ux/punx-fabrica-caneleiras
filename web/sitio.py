@@ -8,6 +8,7 @@ import json
 import calculos
 import estado as modelo
 import formato
+import persistencia
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -662,7 +663,7 @@ def miolo(est, avisos) -> str:
         "<p class='miudo rodape-user' id='quem-esta'></p>"
         "</nav>"
         f"<aside class='resumo'>{lateral(est)}"
-        "<p class='miudo'>Os números ficam neste navegador. Outra pessoa, em outro aparelho, não vê este painel.</p>"
+        "<p class='miudo'>Os números ficam no servidor. Quem abrir o mesmo site vê e grava os mesmos valores.</p>"
         "<div class='botoes'>"
         "<button type='button' id='baixar'><i data-lucide='download'></i> Baixar cópia</button>"
         "<label class='arquivo'><i data-lucide='upload'></i> Restaurar cópia"
@@ -814,10 +815,8 @@ tr.gargalo { background:var(--marca-clara); }
 }
 """
 
+
 ROTEIRO = r"""
-const CHAVE = "caneleiras-painel-v1";
-const CHAVE_USERS = "punx-usuarios-v1";
-const CHAVE_SESSAO = "punx-sessao-v1";
 function icones() {
   if (window.lucide && lucide.createIcons) lucide.createIcons();
 }
@@ -840,45 +839,22 @@ function coletar() {
   document.querySelectorAll("[data-c]").forEach((el) => colocar(el.dataset.c, estado, el.value));
   return estado;
 }
-function lerUsuarios() {
-  try { return JSON.parse(localStorage.getItem(CHAVE_USERS) || "[]"); }
-  catch (e) { return []; }
-}
-function gravarUsuarios(lista) {
-  localStorage.setItem(CHAVE_USERS, JSON.stringify(lista));
-}
-function sessao() {
-  try { return JSON.parse(localStorage.getItem(CHAVE_SESSAO) || "null"); }
-  catch (e) { return null; }
-}
-function gravarSessao(conta) {
-  if (!conta) localStorage.removeItem(CHAVE_SESSAO);
-  else localStorage.setItem(CHAVE_SESSAO, JSON.stringify(conta));
-}
-function bufHex(buf) {
-  return [...new Uint8Array(buf)].map((b) => b.toString(16).padStart(2, "0")).join("");
-}
-async function hashSenha(senha, saltHex) {
-  const enc = new TextEncoder();
-  const salt = saltHex
-    ? Uint8Array.from(saltHex.match(/.{1,2}/g).map((x) => parseInt(x, 16)))
-    : crypto.getRandomValues(new Uint8Array(16));
-  const base = await crypto.subtle.importKey("raw", enc.encode(senha), "PBKDF2", false, ["deriveBits"]);
-  const bits = await crypto.subtle.deriveBits(
-    { name: "PBKDF2", salt, iterations: 100000, hash: "SHA-256" },
-    base,
-    256
-  );
-  return { salt: bufHex(salt), hash: bufHex(bits) };
-}
-async function conferirSenha(senha, salt, hash) {
-  const tent = await hashSenha(senha, salt);
-  return tent.hash === hash;
+async function api(url, corpo) {
+  const op = {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    credentials: "same-origin",
+    body: JSON.stringify(corpo || {})
+  };
+  const resposta = await fetch(url, op);
+  let pacote = null;
+  try { pacote = await resposta.json(); } catch (e) { pacote = null; }
+  return { ok: resposta.ok, status: resposta.status, pacote };
 }
 function telaLogin(modoCriar) {
   const titulo = modoCriar ? "Criar administrador" : "Entrar";
   const sub = modoCriar
-    ? "Primeiro acesso neste aparelho. Escolha usuário e senha do administrador."
+    ? "Primeiro acesso neste servidor. Escolha usuário e senha do administrador."
     : "Estoque, custos e preço das caneleiras PUNX FIGHT.";
   const extra = modoCriar
     ? `<label class="campo"><span>Nome</span><div class="campo-ico"><i data-lucide="badge-check"></i>
@@ -895,9 +871,10 @@ function telaLogin(modoCriar) {
       <input id="login-pass" type="password" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="••••"></div></label>
     <button type="button" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> ${modoCriar ? "Criar e entrar" : "Entrar"}</button>
     <p class="msg" id="login-msg"></p>
-    <p class="rodape">PUNX FIGHT · caneleiras · versão 1.0</p>
+    <p class="rodape">PUNX FIGHT · caneleiras · dados no servidor</p>
   </div></div>`;
 }
+let contaAtual = null;
 async function aoEntrar(modoCriar) {
   const msg = document.getElementById("login-msg");
   const login = (document.getElementById("login-user").value || "").trim().toLowerCase();
@@ -907,31 +884,23 @@ async function aoEntrar(modoCriar) {
     msg.textContent = "Informe usuário e senha com pelo menos 4 caracteres.";
     return;
   }
-  let lista = lerUsuarios();
-  if (modoCriar) {
-    if (lista.length) { msg.textContent = "Já existe administrador neste aparelho."; return; }
-    const { salt, hash } = await hashSenha(senha);
-    lista = [{ login, nome, salt, hash, perfil: "admin", ativo: true }];
-    gravarUsuarios(lista);
-    gravarSessao({ login, nome, perfil: "admin" });
-    await abrirPainel();
+  const url = modoCriar ? "/auth/setup" : "/auth/login";
+  const { ok, pacote } = await api(url, { login, senha, nome });
+  if (!ok) {
+    msg.textContent = (pacote && pacote.erro) || "Não consegui entrar.";
     return;
   }
-  const conta = lista.find((u) => u.login === login && u.ativo !== false);
-  if (!conta || !(await conferirSenha(senha, conta.salt, conta.hash))) {
-    msg.textContent = "Usuário ou senha incorretos.";
-    return;
-  }
-  gravarSessao({ login: conta.login, nome: conta.nome, perfil: conta.perfil });
+  contaAtual = pacote.usuario;
   await abrirPainel();
 }
-function mostrarLogin() {
+async function mostrarLogin() {
   const porta = document.getElementById("porta");
-  const lista = lerUsuarios();
-  porta.innerHTML = telaLogin(!lista.length);
+  const { ok, pacote } = await api("/auth/status", {});
+  const criar = ok && pacote && pacote.precisa_setup;
+  porta.innerHTML = telaLogin(!!criar);
   icones();
   document.getElementById("btn-entrar").addEventListener("click", () => {
-    aoEntrar(!lista.length).catch(() => {
+    aoEntrar(!!criar).catch(() => {
       document.getElementById("login-msg").textContent = "Não consegui entrar. Tente de novo.";
     });
   });
@@ -940,36 +909,38 @@ function mostrarLogin() {
   });
 }
 async function abrirPainel() {
-  const porta = document.getElementById("porta");
   const falha = document.getElementById("falha");
   if (falha) falha.hidden = true;
-  const guardado = localStorage.getItem(CHAVE);
-  if (guardado) {
-    try {
-      await enviar("salvar", "", JSON.parse(guardado));
-      return;
-    } catch (e) {}
-  }
-  porta.innerHTML = document.getElementById("painel-inicial").innerHTML;
-  ligar();
+  await enviar("salvar", "", null, true);
 }
 let pedido = 0;
-async function enviar(acao, extra, estado) {
+async function enviar(acao, extra, estado, forcarServidor) {
   clearTimeout(espera);
   const meu = ++pedido;
-  const corpo = estado || coletar();
+  let corpo = estado;
+  if (!forcarServidor) corpo = estado || coletar();
   const resposta = await fetch("/calcular", {
     method: "POST",
+    credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ estado: corpo, acao: acao || "salvar", extra: extra || "" })
+    body: JSON.stringify({
+      estado: forcarServidor ? null : corpo,
+      usar_servidor: !!forcarServidor,
+      acao: acao || "salvar",
+      extra: extra || ""
+    })
   });
   if (meu !== pedido) return;
+  if (resposta.status === 401) {
+    contaAtual = null;
+    await mostrarLogin();
+    return;
+  }
   if (!resposta.ok) throw new Error("resposta");
   const pacote = await resposta.json();
   if (meu !== pedido) return;
-  const porta = document.getElementById("porta");
-  porta.innerHTML = pacote.html;
-  localStorage.setItem(CHAVE, JSON.stringify(pacote.estado));
+  if (pacote.usuario) contaAtual = pacote.usuario;
+  document.getElementById("porta").innerHTML = pacote.html;
   ligar();
   const atual = document.querySelector("nav button.atual");
   if (atual) atual.scrollIntoView({ inline: "center", block: "nearest" });
@@ -981,22 +952,27 @@ async function enviar(acao, extra, estado) {
 let espera = 0;
 function ligar() {
   icones();
-  const quem = sessao();
+  const quem = contaAtual;
   const elQuem = document.getElementById("quem-esta");
   if (elQuem && quem) elQuem.textContent = `${quem.nome} · ${quem.perfil}`;
   const sair = document.getElementById("sair");
-  if (sair) sair.addEventListener("click", () => { gravarSessao(null); mostrarLogin(); });
+  if (sair) sair.addEventListener("click", async () => {
+    await api("/auth/logout", {});
+    contaAtual = null;
+    await mostrarLogin();
+  });
   if (quem && quem.perfil !== "admin") {
-    document.querySelectorAll('input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], select[data-acao="faixa_shopee"]').forEach((el) => {
-      el.disabled = true;
-    });
+    document.querySelectorAll(
+      'input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], input[data-c="dias_mes"], select[data-acao="faixa_shopee"]'
+    ).forEach((el) => { el.disabled = true; });
+    document.querySelectorAll('input[data-c^="custos."]').forEach((el) => { el.disabled = true; });
   } else if (quem && quem.perfil === "admin") {
     const resumo = document.querySelector("aside.resumo");
     if (resumo && !document.getElementById("box-usuarios")) {
       const box = document.createElement("div");
       box.id = "box-usuarios";
       box.innerHTML = `<h2>Usuários</h2>
-        <p class="miudo">Operador lança números; só admin muda taxas.</p>
+        <p class="miudo">Operador lança números; só admin muda taxas e custos fixos.</p>
         <label class="campo"><span>Nome</span><input id="novo-nome"></label>
         <label class="campo"><span>Login</span><input id="novo-login"></label>
         <label class="campo"><span>Senha</span><input id="novo-senha" type="password"></label>
@@ -1009,22 +985,13 @@ function ligar() {
         const nome = (document.getElementById("novo-nome").value || "").trim();
         const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
         const senha = document.getElementById("novo-senha").value || "";
-        if (!nome || !login || senha.length < 4) {
-          msg.textContent = "Preencha nome, login e senha (mín. 4).";
-          return;
+        const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil: "operador" });
+        msg.textContent = ok ? "Operador criado no servidor." : ((pacote && pacote.erro) || "Não criou.");
+        if (ok) {
+          document.getElementById("novo-nome").value = "";
+          document.getElementById("novo-login").value = "";
+          document.getElementById("novo-senha").value = "";
         }
-        const lista = lerUsuarios();
-        if (lista.some((u) => u.login === login)) {
-          msg.textContent = "Já existe este login.";
-          return;
-        }
-        const { salt, hash } = await hashSenha(senha);
-        lista.push({ login, nome, salt, hash, perfil: "operador", ativo: true });
-        gravarUsuarios(lista);
-        msg.textContent = "Operador criado neste aparelho.";
-        document.getElementById("novo-nome").value = "";
-        document.getElementById("novo-login").value = "";
-        document.getElementById("novo-senha").value = "";
       });
     }
   }
@@ -1069,13 +1036,15 @@ function falha() {
   const aviso = document.getElementById("falha");
   if (aviso) aviso.hidden = false;
 }
-document.addEventListener("DOMContentLoaded", () => {
+document.addEventListener("DOMContentLoaded", async () => {
   icones();
-  if (!sessao()) {
-    mostrarLogin();
-    return;
+  const { ok, pacote } = await api("/auth/me", {});
+  if (ok && pacote && pacote.usuario) {
+    contaAtual = pacote.usuario;
+    await abrirPainel().catch(() => mostrarLogin());
+  } else {
+    await mostrarLogin();
   }
-  abrirPainel().catch(() => mostrarLogin());
 });
 """
 
@@ -1086,7 +1055,9 @@ def documento(est, avisos) -> str:
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
         "<title>PUNX FIGHT · Caneleiras</title>"
-        "<script src='https://unpkg.com/lucide@0.469.0'></script>"
+        "<script src='/assets/lucide.min.js' "
+        "integrity='sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM' "
+        "crossorigin='anonymous'></script>"
         "<style>"
         + ESTILO
         + "</style></head><body>"
@@ -1104,51 +1075,177 @@ def documento(est, avisos) -> str:
     )
 
 
+COOKIE = "fabrica_sessao"
+
+
 def _escrita_permitida(request: Request) -> bool:
-    # Navegadores atuais enviam Sec-Fetch-Site; aceita same-origin ou none.
-    # Sem o cabeçalho, só segue se Origin existir e não for "null".
+    # Só aceita pedidos do próprio site (navegadores enviam Sec-Fetch-Site).
     site = request.headers.get("sec-fetch-site")
-    if site is not None:
-        return site in {"same-origin", "none"}
-    origem = request.headers.get("origin")
-    if not origem or origem.strip().lower() == "null":
-        return False
-    return True
+    return site in {"same-origin", "none"}
+
+
+def _usuario(request: Request):
+    return persistencia.usuario_da_sessao(request.cookies.get(COOKIE))
+
+
+def _cookie_args(token: str) -> dict:
+    return {
+        "key": COOKIE,
+        "value": token,
+        "httponly": True,
+        "samesite": "lax",
+        "secure": persistencia.cookie_seguro(),
+        "max_age": persistencia.SESSAO_HORAS * 3600,
+        "path": "/",
+    }
+
+
+async def _ler_json(request: Request):
+    corpo = await request.body()
+    if len(corpo) > 300_000:
+        return None, PlainTextResponse("Não consegui ler estes números.", status_code=400)
+    try:
+        bruto = json.loads(corpo or b"{}")
+    except Exception:
+        return None, PlainTextResponse("Não consegui ler estes números.", status_code=400)
+    if not isinstance(bruto, dict):
+        return None, PlainTextResponse("Não consegui ler estes números.", status_code=400)
+    return bruto, None
 
 
 async def inicio(request: Request):
-    return PAGINA(documento(modelo.estado_inicial(), []))
+    persistencia.iniciar()
+    return PAGINA(documento(persistencia.ler_estado(), []))
+
+
+async def auth_status(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    return JSONResponse({"precisa_setup": not persistencia.tem_usuarios()})
+
+
+async def auth_me(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"usuario": None}, status_code=401)
+    return JSONResponse({"usuario": user})
+
+
+async def auth_setup(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    msg = persistencia.criar_admin(bruto.get("login"), bruto.get("nome"), bruto.get("senha"))
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    user, _ = persistencia.autenticar(bruto.get("login"), bruto.get("senha"))
+    token = persistencia.abrir_sessao(user["login"])
+    resp = JSONResponse({"usuario": user})
+    resp.set_cookie(**_cookie_args(token))
+    return resp
+
+
+async def auth_login(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    user, msg = persistencia.autenticar(bruto.get("login"), bruto.get("senha"))
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=401)
+    token = persistencia.abrir_sessao(user["login"])
+    resp = JSONResponse({"usuario": user})
+    resp.set_cookie(**_cookie_args(token))
+    return resp
+
+
+async def auth_logout(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.fechar_sessao(request.cookies.get(COOKIE))
+    resp = JSONResponse({"ok": True})
+    resp.delete_cookie(COOKIE, path="/")
+    return resp
+
+
+async def auth_usuarios(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if user["perfil"] != "admin":
+        return JSONResponse({"erro": "Só o administrador cria usuários."}, status_code=403)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    msg = persistencia.criar_operador(bruto.get("login"), bruto.get("nome"), bruto.get("senha"))
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+def _aplicar_papel(est: dict, user: dict, atual: dict) -> dict:
+    if user["perfil"] == "admin":
+        return est
+    # Operador não altera taxas nem custos fixos.
+    for chave in ("comissao_ml", "comissao_shopee", "taxa_fixa_shopee", "faixa_shopee", "dias_mes", "custos"):
+        est[chave] = atual[chave]
+    return est
 
 
 async def calcular(request: Request):
     if not _escrita_permitida(request):
         return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
     try:
-        corpo = await request.body()
-        if len(corpo) > 300_000:
-            return PlainTextResponse("Não consegui ler estes números.", status_code=400)
-        bruto = json.loads(corpo)
-    except Exception:
-        return PlainTextResponse("Não consegui ler estes números.", status_code=400)
-    if not isinstance(bruto, dict):
-        return PlainTextResponse("Não consegui ler estes números.", status_code=400)
-    try:
-        est = modelo.normalizar(bruto.get("estado"))
+        atual = persistencia.ler_estado()
+        if bruto.get("usar_servidor"):
+            est = atual
+        else:
+            est = modelo.normalizar(bruto.get("estado"))
+            est = _aplicar_papel(est, user, atual)
+        if user["perfil"] != "admin" and str(bruto.get("acao") or "") in {"limpar"} and str(bruto.get("extra") or "") == "custos":
+            est = atual
         avisos = modelo.aplicar(est, str(bruto.get("acao") or "salvar"), bruto.get("extra"))
         est = modelo.normalizar(est)
+        est = _aplicar_papel(est, user, atual if user["perfil"] != "admin" else est)
+        persistencia.salvar_estado(est)
     except Exception:
         return PlainTextResponse("Não consegui concluir esta conta.", status_code=400)
-    return JSONResponse({"html": miolo(est, avisos), "estado": est})
+    return JSONResponse({"html": miolo(est, avisos), "estado": est, "usuario": user})
 
 
 async def saude(request: Request):
     return PlainTextResponse("ok")
 
 
+persistencia.iniciar()
+
 app = Starlette(
     routes=[
         Route("/", inicio),
         Route("/calcular", calcular, methods=["POST"]),
+        Route("/auth/status", auth_status, methods=["POST"]),
+        Route("/auth/me", auth_me, methods=["POST"]),
+        Route("/auth/setup", auth_setup, methods=["POST"]),
+        Route("/auth/login", auth_login, methods=["POST"]),
+        Route("/auth/logout", auth_logout, methods=["POST"]),
+        Route("/auth/usuarios", auth_usuarios, methods=["POST"]),
         Route("/saude", saude),
         Mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets"),
     ]

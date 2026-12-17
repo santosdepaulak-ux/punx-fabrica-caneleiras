@@ -1,2 +1,2 @@
-starlette
-uvicorn
+starlette>=0.37
+uvicorn[standard]>=0.27

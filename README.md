@@ -1,11 +1,21 @@
-# Fábrica de caneleiras
+# PUNX FIGHT · painel de caneleiras
 
-Painel local para estoque, custos, preço e vendas de uma fábrica pequena de caneleiras acolchoadas. Cada caneleira é uma perna de 50 cm × 45 cm (0,50 m × 0,45 m, 0,225 m²). Um par são duas pernas.
+Painel de estoque, custos, preço e vendas. Cada caneleira é uma perna de 50 cm × 45 cm (0,50 m × 0,45 m, 0,225 m²). Um par são duas pernas.
 
-Há dois jeitos de abrir:
+## Hospedar na internet (todos veem os mesmos números)
 
-* **Na fábrica (recomendado para o dia a dia):** `streamlit run painel_local.py` — todos leem e gravam o mesmo `dados.sqlite` neste computador.
-* **No link publicado:** o site abre no navegador e guarda os números neste aparelho. Use **Baixar cópia** / **Restaurar cópia** para levar os dados de um celular para outro.
+O site em `web/` grava logins e lançamentos no **servidor** (SQLite). Dona e sócios, em aparelhos diferentes, veem o mesmo painel.
+
+```bat
+copy .env.example .env
+docker compose up -d --build
+```
+
+Abra `http://SEU-IP:8501`, crie o administrador no primeiro acesso e cadastre o operador. Guia completo e opções baratas de hospedagem: **[HOSTING.md](HOSTING.md)**.
+
+## No computador da fábrica (Wi-Fi local)
+
+`streamlit run painel_local.py` — todos na rede leem e gravam o mesmo `dados.sqlite` neste PC.
 
 ## Como abrir no Windows (fábrica)
 
