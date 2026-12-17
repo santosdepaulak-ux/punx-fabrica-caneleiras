@@ -1049,8 +1049,8 @@ document.addEventListener("DOMContentLoaded", async () => {
 """
 
 
-def documento(est, avisos) -> str:
-    painel = miolo(est, avisos)
+def documento() -> str:
+    # Sem números do painel: o estado só sai do servidor depois do login (/calcular).
     return (
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
@@ -1070,7 +1070,6 @@ def documento(est, avisos) -> str:
         "</header>"
         "<p id='falha' class='erro aviso' hidden>Não consegui concluir esta conta. Confira os números e tente de novo.</p>"
         "<div id='porta'></div>"
-        f"<template id='painel-inicial'>{painel}</template>"
         f"<script>{ROTEIRO}</script></body></html>"
     )
 
@@ -1115,7 +1114,7 @@ async def _ler_json(request: Request):
 
 async def inicio(request: Request):
     persistencia.iniciar()
-    return PAGINA(documento(persistencia.ler_estado(), []))
+    return PAGINA(documento())
 
 
 async def auth_status(request: Request):

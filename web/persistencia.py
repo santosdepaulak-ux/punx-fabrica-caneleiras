@@ -106,15 +106,23 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
         return "Informe o nome e o login."
     if len(senha or "") < 4:
         return "A senha precisa ter pelo menos 4 caracteres."
-    if tem_usuarios():
-        return "Já existe administrador. Entre com seu usuário."
     salt, digest = hash_senha(senha)
     with conectar() as con:
-        con.execute(
-            "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, 'admin', 1, ?)",
-            (login, nome, digest, salt, time.time()),
-        )
-        con.commit()
+        # Trava a criação do primeiro admin para não haver corrida entre dois pedidos.
+        con.execute("BEGIN IMMEDIATE")
+        n = con.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()["n"]
+        if n > 0:
+            con.execute("ROLLBACK")
+            return "Já existe administrador. Entre com seu usuário."
+        try:
+            con.execute(
+                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, 'admin', 1, ?)",
+                (login, nome, digest, salt, time.time()),
+            )
+            con.commit()
+        except sqlite3.IntegrityError:
+            con.execute("ROLLBACK")
+            return "Já existe administrador. Entre com seu usuário."
     return None
 
 
