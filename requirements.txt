@@ -1,7 +1,5 @@
 streamlit
 pandas
 openpyxl
-PyJWT
-cryptography
-starlette
-uvicorn
+fpdf2
+streamlit-autorefresh

@@ -1,51 +1,71 @@
 # Fábrica de caneleiras
 
-Painel local para uma fábrica pequena de caneleiras acolchoadas. Cada caneleira, neste aplicativo, é uma perna de 50 cm × 45 cm (0,225 m²). Ele guarda o estoque, os custos fixos, o custo de produção e o preço sugerido para Mercado Livre, Shopee e venda direta.
+Painel local para estoque, custos, preço e vendas de uma fábrica pequena de caneleiras acolchoadas. Cada caneleira é uma perna de 50 cm × 45 cm (0,50 m × 0,45 m, 0,225 m²). Um par são duas pernas.
 
-Os lançamentos ficam no navegador deste aparelho. Outro celular ou outro computador começa com a lista em branco. Use **Baixar cópia** para guardar um arquivo e **Restaurar cópia** para trazê-lo de volta. Não há cadastro nem internet obrigatória para os cálculos.
+Os números ficam no arquivo `dados.sqlite`, nesta pasta. Quem abrir o painel no mesmo computador, ou no Wi-Fi da empresa, vê e grava o mesmo arquivo. Não há serviço na nuvem nem chave de API.
 
 ## Como abrir no Windows
 
-1. Instale o Python 3 a partir de [python.org](https://www.python.org/downloads/windows/). Na instalação, marque **Add python.exe to PATH**.
-2. Abra o Prompt de Comando na pasta deste projeto. No Explorador de Arquivos, clique na barra de endereço, digite `cmd` e pressione Enter.
-3. Instale os pacotes, uma vez:
+1. Instale o Python 3 em [python.org](https://www.python.org/downloads/windows/). Na instalação, marque **Add python.exe to PATH**.
+2. Copie esta pasta para o computador da fábrica, por exemplo `C:\caneleiras`.
+3. Abra o Prompt de Comando nessa pasta. No Explorador de Arquivos, clique na barra de endereço, digite `cmd` e pressione Enter.
+4. Instale os pacotes, uma vez:
 
 ```bat
-pip install -r requirements.txt
+pip install streamlit pandas openpyxl fpdf2 streamlit-autorefresh
 ```
 
-4. Abra o painel:
+5. Ligue o painel para o computador e para a rede da empresa:
 
 ```bat
-python -m uvicorn app:app --host 127.0.0.1 --port 8501
+streamlit run app.py --server.address 0.0.0.0 --server.port 8501
 ```
 
-5. O navegador abre em [http://127.0.0.1:8501](http://127.0.0.1:8501). Se não abrir, copie esse endereço e cole no Chrome ou no Edge.
+6. No computador da dona, abra [http://localhost:8501](http://localhost:8501).
+7. Para os sócios, no mesmo Wi-Fi, descubra o IP da máquina:
+   - No Prompt de Comando, digite `ipconfig`.
+   - Procure **Adaptador de Rede sem Fio Wi-Fi** e a linha **Endereço IPv4**, algo como `192.168.0.15`.
+   - No celular ou no outro computador, abra `http://192.168.0.15:8501` (troque pelo IPv4 que apareceu).
+8. Entre com o usuário `admin` e a senha `admin`. Troque essa senha em **Meus dados** no primeiro dia. O aviso não trava o painel.
+9. Para fechar, volte ao Prompt de Comando e pressione `Ctrl+C`.
 
-Para fechar, volte ao Prompt de Comando e pressione `Ctrl+C`.
+O painel atualiza sozinho cerca de 5 segundos depois que outra pessoa salva, desde que você não esteja no meio de uma edição. Se estiver editando, clique em **Salvar** ou em **Descartar alterações**.
 
-## As cinco telas
+## O que cada pessoa pode fazer
 
-**Custos fixos.** Lance aluguel, salários, energia e os outros gastos do mês. O total e o valor por dia são calculados. A coluna Participação mostra quanto cada item pesa no mês. O número de dias (padrão 30) é o mesmo usado no Painel.
+**Administrador** vê tudo: custos fixos, taxas do Mercado Livre e da Shopee, usuários e configurações.
 
-**Mercado Livre.** Informe a comissão (padrão 10,50%). Na faixa de R$ 150 a R$ 700 a tarifa Clássica pode cair para 9,50%: nesse caso, troque o percentual. A tabela calcula faturamento, comissão e o líquido depois da comissão. Esse percentual também entra no preço sugerido do Painel.
+**Operador** vê os painéis e lança produção, estoque e vendas. Não muda taxa, custo fixo, usuários nem configurações.
 
-**Shopee.** Escolha a faixa de preço. A comissão e a taxa fixa são preenchidas sozinhas e continuam editáveis. Até R$ 79,99: 20% + R$ 4,50. De R$ 80,00 a R$ 99,99: 14% + R$ 16,00. De R$ 100,00 a R$ 199,99: 14% + R$ 20,00. Acima de R$ 200,00: 14% + R$ 26,00. Se o preço de uma linha cair em outra faixa, a tela avisa. O cálculo usa os números dos campos.
+Para criar o operador: entre como admin, abra **Gerenciar usuários**, informe nome, login, senha (no mínimo 4 caracteres) e o perfil operador.
 
-**Painel.** Informe quantas caneleiras saem por dia e o custo dos materiais usados no dia. O botão **Calcular consumo do dia pela referência de uma perna** multiplica o consumo de referência pela produção. Ele não mexe no estoque nem no preço do material. Os cards mostram o custo por peça. Os três preços já reservam a margem (padrão 30%) e a comissão do canal. A tabela de previsão mostra o mês inteiro se você produzir nesse ritmo e vender tudo.
+## Números de exemplo
 
-**Estoque.** Tecidos entram em metros quadrados. A área por peça é largura × comprimento. Se o rolo está em metro linear, use o conversor no fim da tela: metros lineares × largura do rolo. Os outros materiais usam a mesma unidade no consumo e no estoque. As caneleiras possíveis são um número inteiro, porque peça incompleta não conta. O gargalo é o material que permite menos peças; a linha fica em cinza. **Descontar esta produção do estoque** baixa o saldo uma vez. Se errar, corrija o número na tabela.
+Na primeira abertura há valores de exemplo: aluguel, salários, energia, 12 caneleiras produzidas hoje, um produto em cada canal e uma venda. A tela avisa. Em **Configurações**, o botão **Apagar dados de exemplo** zera esses valores e mantém as listas prontas para preencher. Digitar `APAGAR` e clicar em **Limpar lançamentos** zera os lançamentos e mantém os usuários.
 
-Referência por perna, já sugerida e editável: courvin 0,189 m; espuma D33 (20 mm) 0,132 m; EVA 5 mm 0,183 m; tecido acoplado 0,189 m; viés 2,052 m; velcro macho 0,36 m; velcro fêmea 0,36 m; cola de contato 112,5 g.
+Nos campos, use ponto no decimal: `1500.50` aparece nos resultados como R$ 1.500,50. Campo vazio vira —. Número negativo é ignorado, com um aviso.
 
-## Como guardar uma cópia
+## Onde ficam os arquivos
 
-No menu, **Baixar cópia** salva um arquivo `caneleiras.json` na pasta de Downloads. **Restaurar cópia** lê esse arquivo de volta neste navegador.
+- `dados.sqlite` — estoque, custos, vendas e usuários. Não apague se quiser conservar o histórico.
+- `dados_backup_AAAA-MM-DD.db` — cópia automática quando o último backup tem mais de 7 dias.
+- `relatorios/` — PDFs gerados, no formato `AAAA-MM-DD_tela.pdf`.
+- `assets/logo.png` — coloque a logo aqui (PNG ou JPG). Se o arquivo não existir, o painel usa um desenho vermelho e avisa.
 
-## Números
+Em **Configurações** dá para baixar um ZIP com os CSVs e restaurar um ZIP ou um arquivo `.db`.
 
-Nos campos de digitação, use ponto para o decimal: `1500.50` aparece nos resultados como R$ 1.500,50. Percentuais ficam entre 0% e 100%. Número negativo é recusado, com um aviso em português. Campo em branco vira — e entra como zero nas somas, sem quebrar a tela.
+## Estrutura
 
-## Onde os dados ficam
+```
+app.py                  comando de abertura
+requirements.txt
+README.md
+.streamlit/config.toml  cores e porta 8501
+sql/schema.sql          tabelas do arquivo local
+assets/fontes/          fontes do PDF, com acento
+assets/logo.png         opcional
+relatorios/             PDFs
+modulos/                contas, cálculos, telas e PDF
+```
 
-Os números ficam no navegador, neste aparelho. Baixe a cópia em JSON para ter uma reserva. Se limpar os dados do navegador, as listas sugeridas (aluguel, courvin, viés e as outras) voltam vazias de valor, prontas para preencher de novo.
+Tabelas em `dados.sqlite`: `usuarios`, `fixos`, `produtos_ml`, `produtos_shopee`, `producao_diaria`, `materiais_dia`, `estoque_tecidos`, `estoque_outros`, `vendas`, `config`, `alertas_estoque`. Percentuais ficam em decimal (10,50% é 0,105). Reais ficam como número. Quantidade de peças fica inteira.
