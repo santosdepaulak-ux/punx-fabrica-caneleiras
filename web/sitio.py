@@ -1488,7 +1488,7 @@ body.modo-login { overflow-x:hidden; }
 .login-fundo {
   position:relative; min-height:100vh; display:grid; place-items:center;
   padding: clamp(16px, 4vw, 40px);
-  overflow:hidden; color:#f5f0ea;
+  overflow-x:hidden; overflow-y:auto; color:#f5f0ea;
   background:
     radial-gradient(900px 520px at var(--mx, 50%) var(--my, 18%), rgba(200,16,46,.38), transparent 55%),
     radial-gradient(700px 420px at 85% 90%, rgba(212,160,23,.12), transparent 50%),
@@ -1605,10 +1605,11 @@ body.modo-login { overflow-x:hidden; }
   font-size:.82rem; letter-spacing:.04em; text-transform:uppercase; color:#6b5d50;
 }
 .login-card .campo-ico { position:relative; margin-top:6px; }
-.login-card .campo-ico svg.ico {
+.login-card .campo-ico > svg {
   position:absolute; left:12px; top:50%; transform:translateY(-50%);
-  width:18px; height:18px; color:var(--marca); pointer-events:none;
-  transition: transform .2s ease, color .2s ease;
+  width:18px; height:18px; color:var(--marca); pointer-events:none; z-index:1;
+  transition: color .2s ease, opacity .2s ease;
+  opacity:.95;
 }
 .login-card .campo-ico input {
   padding:12px 44px 12px 40px; border-radius:12px; border:1px solid rgba(60,40,25,.2);
@@ -1619,14 +1620,14 @@ body.modo-login { overflow-x:hidden; }
   box-shadow: 0 0 0 4px rgba(200,16,46,.15);
   transform: translateY(-1px);
 }
-.login-card .campo.focado .campo-ico svg.ico { transform: translateY(-50%) scale(1.08); color:var(--marca-escura); }
+.login-card .campo.focado .campo-ico > svg { color:var(--marca-escura); opacity:1; }
 .login-card .ver-senha {
   position:absolute; right:8px; top:50%; transform:translateY(-50%);
   border:0; background:transparent; color:#6b5d50; cursor:pointer;
-  width:36px; height:36px; border-radius:8px; display:grid; place-items:center;
+  width:36px; height:36px; border-radius:8px; display:grid; place-items:center; z-index:2;
 }
 .login-card .ver-senha:hover { background:rgba(200,16,46,.08); color:var(--marca); }
-.login-card .ver-senha svg { width:18px; height:18px; }
+.login-card .ver-senha svg { width:18px; height:18px; position:static; transform:none; }
 .btn-entrar, .btn-destaque {
   width:100%; margin-top:8px; background:var(--marca) !important; color:#fff !important;
   border-color:var(--marca-escura) !important; justify-content:center; font-weight:700;
@@ -1634,8 +1635,10 @@ body.modo-login { overflow-x:hidden; }
 .btn-entrar {
   position:relative; overflow:hidden; min-height:48px; border-radius:12px !important;
   font-family:var(--font-display); letter-spacing:.08em; text-transform:uppercase;
+  display:inline-flex !important; align-items:center; justify-content:center; gap:10px;
   transition: transform .18s ease, box-shadow .18s ease !important;
 }
+.btn-entrar svg { width:18px; height:18px; flex:0 0 auto; }
 .btn-entrar::after {
   content:""; position:absolute; inset:0; background:linear-gradient(110deg, transparent 30%, rgba(255,255,255,.22), transparent 70%);
   transform: translateX(-120%); transition: transform .55s ease;
@@ -2000,7 +2003,7 @@ function telaLogin(modoCriar) {
     ? "Primeiro acesso neste servidor. Defina o dono do painel."
     : "Estoque, meta, custos e preço — mesmos números para toda a fábrica.";
   const extra = modoCriar
-    ? `<label class="campo" data-campo><span>Nome</span><div class="campo-ico"><i class="ico" data-lucide="badge-check"></i>
+    ? `<label class="campo" data-campo><span>Nome</span><div class="campo-ico"><i data-lucide="badge-check"></i>
        <input id="login-nome" autocomplete="name" placeholder="Seu nome"></div></label>`
     : "";
   const forca = modoCriar
@@ -2027,7 +2030,7 @@ function telaLogin(modoCriar) {
           <em>Dashboard TV</em>
         </div>
       </div>
-      <form class="login-card" id="login-card" autocomplete="on">
+      <form class="login-card" id="login-card" autocomplete="on" novalidate>
         <div class="topo-logo">
           <img src="/assets/logo.jpg" alt="PUNX FIGHT">
           <div>
@@ -2038,12 +2041,12 @@ function telaLogin(modoCriar) {
         <h1>${titulo}</h1>
         <p class="subtitulo">${sub}</p>
         ${extra}
-        <label class="campo" data-campo><span>Usuário</span><div class="campo-ico"><i class="ico" data-lucide="user"></i>
-          <input id="login-user" autocomplete="username" minlength="3" maxlength="40" placeholder="seu.login"></div></label>
+        <label class="campo" data-campo><span>Usuário</span><div class="campo-ico"><i data-lucide="user"></i>
+          <input id="login-user" autocomplete="username" maxlength="40" placeholder="seu.login"></div></label>
         <label class="campo" data-campo>
           <span>Senha <small id="caps-aviso" hidden style="color:var(--marca);text-transform:none;letter-spacing:0">Caps Lock ligado</small></span>
-          <div class="campo-ico"><i class="ico" data-lucide="lock"></i>
-          <input id="login-pass" type="password" minlength="3" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="••••••">
+          <div class="campo-ico"><i data-lucide="lock"></i>
+          <input id="login-pass" type="password" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="mín. 3 caracteres">
           <button type="button" class="ver-senha" id="ver-senha" title="Mostrar senha" aria-label="Mostrar senha"><i data-lucide="eye"></i></button>
           </div>
           ${forca}
