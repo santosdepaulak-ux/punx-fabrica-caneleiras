@@ -1313,6 +1313,7 @@ def miolo(est, avisos, user=None) -> str:
         "<input id='restaurar' type='file' accept='application/json,.json'></label>"
         "</div></aside></div>"
         f"<main class='entra'>{conteudo}</main></div>"
+        "<footer class='credito-dev'>Dev - Kaique Santos</footer>"
         f"<script type='application/json' id='dados'>{json_seguro(est)}</script>"
         f"<script type='application/json' id='prefs'>{json_seguro(persistencia.preferencias((user or {}).get('login') or ''))}</script>"
     )
@@ -1711,6 +1712,15 @@ body.modo-login { overflow-x:hidden; }
 .login-card .forca.n3 i { background:#1f7a4c; }
 .login-card .rodape {
   text-align:center; margin-top:16px; color:#8a7b6c; font-size:.82rem;
+}
+.credito-dev {
+  text-align:center; padding:14px 16px 20px; color:var(--secundario); font-size:.85rem;
+  letter-spacing:.02em;
+}
+body.modo-login .credito-dev { display:none; }
+body.tema-ringue .credito-dev {
+  color:#8a7b6c; border-top:1px solid rgba(60,40,25,.08);
+  background:linear-gradient(180deg, transparent, rgba(255,255,255,.35));
 }
 .login-card .link-login {
   border:0; background:none; color:var(--marca); font:inherit; cursor:pointer;
@@ -2114,7 +2124,7 @@ function telaLogin(modoCriar) {
           <button type="button" class="btn-entrar" id="btn-enviar-reset"><i data-lucide="send"></i> <span>Enviar link</span></button>
           <p class="msg" id="msg-esqueci"></p>
         </div>`}
-        <p class="rodape">Dados no servidor · ringue v2026.12.18 · PWA</p>
+        <p class="rodape">Dev - Kaique Santos</p>
       </form>
     </div>
   </div>`;
@@ -2949,6 +2959,7 @@ def documento() -> str:
         "</div></header>"
         "<p id='falha' class='erro aviso' hidden>Não consegui concluir esta conta. Confira os números e tente de novo.</p>"
         "<div id='porta'></div>"
+        "<footer class='credito-dev' id='credito-dev-fix'>Dev - Kaique Santos</footer>"
         "<div id='toasts' aria-live='polite'></div>"
         "<div id='onboarding' hidden></div>"
         f"<script>{ROTEIRO}</script></body></html>"
@@ -3596,6 +3607,7 @@ a{{color:#C8102E}}
 <button id="ok" type="button">Salvar senha</button>
 <p class="msg" id="msg"></p>
 <p><a href="/">Voltar ao login</a></p>
+<p style="text-align:center;color:#8a7b6c;font-size:.85rem;margin-top:18px">Dev - Kaique Santos</p>
 </div>
 <script>
 const token = {json.dumps(token)};

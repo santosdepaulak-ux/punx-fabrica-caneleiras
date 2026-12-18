@@ -293,6 +293,7 @@ h1 {{ margin:0; font-size:clamp(2rem,5vw,3.4rem); letter-spacing:.06em; }}
 .card p {{ color:#cfcfcf; margin:10px 0 0; font-family:"Segoe UI",sans-serif; font-size:1rem; }}
 .alerta {{ margin-top:22px; padding:14px 16px; border-radius:12px; background:rgba(200,16,46,.15); border:1px solid var(--marca); font-family:"Segoe UI",sans-serif; }}
 .relogio {{ color:#9a9a9a; font-family:"Segoe UI",sans-serif; }}
+.credito-dev {{ text-align:center; margin-top:28px; color:#6b6b6b; font-family:"Segoe UI",sans-serif; font-size:.9rem; }}
 </style></head><body>
 <header>
   <div><h1>PUNX FIGHT · AO VIVO</h1><p class="relogio" id="relogio"></p></div>
@@ -305,6 +306,7 @@ h1 {{ margin:0; font-size:clamp(2rem,5vw,3.4rem); letter-spacing:.06em; }}
   <article class="card"><span>Ainda possíveis</span><strong>{esc(formato.inteiro(menor) if menor is not None else '—')}</strong><p>{esc(', '.join(nomes) if nomes else 'Complete o estoque')}</p></article>
 </div>
 {''.join(f'<div class="alerta">{esc(a)}</div>' for a in alertas[:4])}
+<footer class="credito-dev">Dev - Kaique Santos</footer>
 <script>
 function tick(){{
   const n=new Date();
