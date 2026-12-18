@@ -4,14 +4,17 @@ Painel de estoque, custos, preço e vendas. Cada caneleira é uma perna de 50 cm
 
 ## Hospedar na internet (todos veem os mesmos números)
 
-O site em `web/` grava logins e lançamentos no **servidor** (SQLite). Dona e sócios, em aparelhos diferentes, veem o mesmo painel.
+O site em `web/` grava logins e lançamentos no **servidor** (Postgres no publish / SQLite no Docker). Qualquer pessoa pode abrir o link; só entra no painel com o usuário e a senha que **você** criou (admin uma vez no primeiro acesso). Em cada tela há **Baixar PDF**.
 
 ```bat
 copy .env.example .env
 docker compose up -d --build
 ```
 
-Abra `http://SEU-IP:8501`, crie o administrador no primeiro acesso e cadastre o operador. Guia completo e opções baratas de hospedagem: **[HOSTING.md](HOSTING.md)**.
+Abra `http://SEU-IP:8501`, crie o administrador e cadastre o operador.
+
+- Tutorial (domínio grátis + login que fica salvo): **[TUTORIAL_DOMINIO.md](TUTORIAL_DOMINIO.md)**
+- Hospedagem / VPS: **[HOSTING.md](HOSTING.md)**
 
 ## No computador da fábrica (Wi-Fi local)
 
