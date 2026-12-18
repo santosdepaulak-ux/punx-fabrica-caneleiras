@@ -1313,7 +1313,6 @@ def miolo(est, avisos, user=None) -> str:
         "<input id='restaurar' type='file' accept='application/json,.json'></label>"
         "</div></aside></div>"
         f"<main class='entra'>{conteudo}</main></div>"
-        "<footer class='credito-dev'>Dev - Kaique Santos</footer>"
         f"<script type='application/json' id='dados'>{json_seguro(est)}</script>"
         f"<script type='application/json' id='prefs'>{json_seguro(persistencia.preferencias((user or {}).get('login') or ''))}</script>"
     )
