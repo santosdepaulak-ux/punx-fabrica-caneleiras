@@ -1453,30 +1453,240 @@ tr.gargalo { background:var(--marca-clara); }
 .arquivo input { display:none; }
 .erro { margin:12px 22px; }
 #porta { min-height: 70vh; }
+body.modo-login > .faixa,
+body.modo-login > #falha,
+body.modo-login > #chip-salvo { display:none !important; }
+body.modo-login #porta { min-height:100vh; }
+body.modo-login { overflow-x:hidden; }
+@keyframes gate-in {
+  from { opacity:0; transform:translateY(28px) scale(.97); }
+  to { opacity:1; transform:none; }
+}
+@keyframes rope-pulse {
+  0%, 100% { opacity:.55; }
+  50% { opacity:1; }
+}
+@keyframes spot-drift {
+  0% { transform: translate3d(-4%, -2%, 0) scale(1); }
+  50% { transform: translate3d(3%, 4%, 0) scale(1.06); }
+  100% { transform: translate3d(-4%, -2%, 0) scale(1); }
+}
+@keyframes float-y {
+  0%, 100% { transform: translateY(0); }
+  50% { transform: translateY(-8px); }
+}
+@keyframes shake-x {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-8px); }
+  40% { transform: translateX(8px); }
+  60% { transform: translateX(-6px); }
+  80% { transform: translateX(6px); }
+}
+@keyframes ring-spin {
+  to { transform: rotate(360deg); }
+}
 .login-fundo {
-  min-height: calc(100vh - 84px); display:grid; place-items:center; padding:24px 16px;
-  animation: entra .25s ease;
+  position:relative; min-height:100vh; display:grid; place-items:center;
+  padding: clamp(16px, 4vw, 40px);
+  overflow:hidden; color:#f5f0ea;
+  background:
+    radial-gradient(900px 520px at var(--mx, 50%) var(--my, 18%), rgba(200,16,46,.38), transparent 55%),
+    radial-gradient(700px 420px at 85% 90%, rgba(212,160,23,.12), transparent 50%),
+    linear-gradient(165deg, #0a0908 0%, #151210 42%, #0c0b0a 100%);
+}
+.login-fundo::before {
+  content:""; position:absolute; inset:-10%; pointer-events:none;
+  background:
+    repeating-linear-gradient(0deg, rgba(255,255,255,.015) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(90,55,30,.05) 0 1px, transparent 1px 5px);
+  animation: spot-drift 14s ease-in-out infinite;
+}
+.login-fundo::after {
+  content:""; position:absolute; left:0; right:0; top:0; height:10px;
+  background: repeating-linear-gradient(90deg,
+    #c8102e 0 28px, #111 28px 36px, #f2efe8 36px 64px, #111 64px 72px);
+  box-shadow: 0 12px 30px rgba(200,16,46,.25);
+  animation: rope-pulse 3.2s ease-in-out infinite;
+}
+.login-particulas {
+  position:absolute; inset:0; overflow:hidden; pointer-events:none; z-index:0;
+}
+.login-particulas i {
+  position:absolute; width:3px; height:3px; border-radius:50%;
+  background:rgba(255,255,255,.35); opacity:0;
+  animation: float-y 5s ease-in-out infinite;
+}
+.login-cenario {
+  position:relative; z-index:1; width:min(980px, 100%);
+  display:grid; grid-template-columns: 1.05fr .95fr; gap: clamp(18px, 4vw, 48px);
+  align-items:center;
+}
+.login-hero {
+  padding: 8px 4px 8px 0; animation: gate-in .55s ease both;
+}
+.login-hero .selo {
+  display:inline-flex; align-items:center; gap:8px;
+  border:1px solid rgba(255,255,255,.18); border-radius:999px;
+  padding:6px 12px; font-size:.78rem; letter-spacing:.14em; text-transform:uppercase;
+  color:#d4c4b0; margin-bottom:18px; background:rgba(0,0,0,.25);
+}
+.login-hero .selo b { color:#fff; letter-spacing:.08em; }
+.login-hero .marca-gigante {
+  margin:0; font-family:var(--font-display); font-weight:700;
+  font-size: clamp(2.6rem, 7vw, 4.6rem); line-height:.92;
+  letter-spacing:.06em; text-transform:uppercase;
+  text-shadow: 0 10px 40px rgba(200,16,46,.35);
+}
+.login-hero .marca-gigante span {
+  display:block; color:var(--marca);
+  -webkit-text-stroke: 0 transparent;
+}
+.login-hero .linha {
+  width:72px; height:4px; margin:18px 0 16px;
+  background:linear-gradient(90deg, var(--marca), #ff5a6e, transparent);
+  border-radius:2px;
+}
+.login-hero p {
+  margin:0; max-width:34ch; color:#c9b9a8; font-size:1.05rem; line-height:1.5;
+}
+.login-hero .stats {
+  display:flex; flex-wrap:wrap; gap:10px; margin-top:22px;
+}
+.login-hero .stats em {
+  font-style:normal; font-size:.78rem; letter-spacing:.06em; text-transform:uppercase;
+  color:#9a8b7a; border:1px solid rgba(255,255,255,.1); border-radius:10px;
+  padding:8px 12px; background:rgba(255,255,255,.03);
 }
 .login-card {
-  width:min(420px, 100%); background:#fff; border:1px solid #111; border-radius:14px;
-  padding:28px 24px 22px; box-shadow: 0 18px 40px rgba(17,17,17,.12); animation: sobe .28s ease;
+  position:relative; width:100%; max-width:420px; justify-self:end;
+  background:
+    linear-gradient(160deg, rgba(255,252,247,.97) 0%, rgba(245,237,228,.96) 100%);
+  color:var(--tinta);
+  border:1px solid rgba(60,40,25,.18);
+  border-radius:18px;
+  padding:28px 24px 22px;
+  box-shadow:
+    0 30px 60px rgba(0,0,0,.45),
+    inset 0 1px 0 rgba(255,255,255,.7);
+  animation: gate-in .55s ease .08s both;
+  transform-style: preserve-3d;
+  will-change: transform;
 }
-.login-card img { display:block; width:min(220px, 70%); margin:0 auto 14px; border-radius:10px; background:#000; }
-.login-card h1 { text-align:center; font-size:1.45rem; margin:0 0 6px; }
-.login-card .subtitulo { text-align:center; color:var(--secundario); margin:0 0 18px; }
-.login-card .campo-ico { position:relative; }
-.login-card .campo-ico svg {
-  position:absolute; left:12px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--marca);
+.login-card::before {
+  content:""; position:absolute; inset:-1px; border-radius:19px; padding:1px;
+  background:linear-gradient(135deg, rgba(200,16,46,.55), transparent 40%, rgba(212,160,23,.35));
+  -webkit-mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  mask: linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0);
+  -webkit-mask-composite: xor; mask-composite: exclude;
+  pointer-events:none;
 }
-.login-card .campo-ico input { padding-left:40px; }
+.login-card.erro-shake { animation: shake-x .42s ease; }
+.login-card .topo-logo {
+  display:flex; align-items:center; gap:14px; margin-bottom:16px;
+}
+.login-card .topo-logo img {
+  width:64px; height:64px; object-fit:contain; border-radius:12px;
+  background:#000; box-shadow:0 0 0 2px #111, 0 8px 20px rgba(200,16,46,.35);
+  animation: float-y 4.5s ease-in-out infinite;
+}
+.login-card .topo-logo strong {
+  display:block; font-family:var(--font-display); letter-spacing:.08em;
+  text-transform:uppercase; font-size:1.15rem;
+}
+.login-card .topo-logo span { color:var(--secundario); font-size:.88rem; }
+.login-card h1 {
+  margin:0 0 6px; font-family:var(--font-display); letter-spacing:.05em;
+  text-transform:uppercase; font-size:1.35rem;
+}
+.login-card .subtitulo { color:var(--secundario); margin:0 0 18px; }
+.login-card .campo { margin-bottom:12px; }
+.login-card .campo > span {
+  display:flex; justify-content:space-between; align-items:baseline;
+  font-size:.82rem; letter-spacing:.04em; text-transform:uppercase; color:#6b5d50;
+}
+.login-card .campo-ico { position:relative; margin-top:6px; }
+.login-card .campo-ico svg.ico {
+  position:absolute; left:12px; top:50%; transform:translateY(-50%);
+  width:18px; height:18px; color:var(--marca); pointer-events:none;
+  transition: transform .2s ease, color .2s ease;
+}
+.login-card .campo-ico input {
+  padding:12px 44px 12px 40px; border-radius:12px; border:1px solid rgba(60,40,25,.2);
+  background:#fff; transition: border-color .2s ease, box-shadow .2s ease, transform .15s ease;
+}
+.login-card .campo-ico input:focus {
+  outline:none; border-color:var(--marca);
+  box-shadow: 0 0 0 4px rgba(200,16,46,.15);
+  transform: translateY(-1px);
+}
+.login-card .campo.focado .campo-ico svg.ico { transform: translateY(-50%) scale(1.08); color:var(--marca-escura); }
+.login-card .ver-senha {
+  position:absolute; right:8px; top:50%; transform:translateY(-50%);
+  border:0; background:transparent; color:#6b5d50; cursor:pointer;
+  width:36px; height:36px; border-radius:8px; display:grid; place-items:center;
+}
+.login-card .ver-senha:hover { background:rgba(200,16,46,.08); color:var(--marca); }
+.login-card .ver-senha svg { width:18px; height:18px; }
 .btn-entrar, .btn-destaque {
   width:100%; margin-top:8px; background:var(--marca) !important; color:#fff !important;
   border-color:var(--marca-escura) !important; justify-content:center; font-weight:700;
 }
+.btn-entrar {
+  position:relative; overflow:hidden; min-height:48px; border-radius:12px !important;
+  font-family:var(--font-display); letter-spacing:.08em; text-transform:uppercase;
+  transition: transform .18s ease, box-shadow .18s ease !important;
+}
+.btn-entrar::after {
+  content:""; position:absolute; inset:0; background:linear-gradient(110deg, transparent 30%, rgba(255,255,255,.22), transparent 70%);
+  transform: translateX(-120%); transition: transform .55s ease;
+}
+.btn-entrar:hover { transform: translateY(-2px); box-shadow: 0 12px 28px rgba(200,16,46,.35) !important; }
+.btn-entrar:hover::after { transform: translateX(120%); }
+.btn-entrar.carregando { pointer-events:none; opacity:.85; }
+.btn-entrar.carregando .spin {
+  width:18px; height:18px; border:2px solid rgba(255,255,255,.35); border-top-color:#fff;
+  border-radius:50%; animation: ring-spin .7s linear infinite;
+}
 .btn-destaque { width:auto !important; margin-top:0; }
 .btn-suave { background:#fff !important; }
-.login-card .msg { color:var(--marca); min-height:1.2em; margin:8px 0 0; font-size:.92rem; }
-.login-card .rodape { text-align:center; margin-top:16px; color:var(--secundario); font-size:.85rem; }
+.login-card .msg {
+  color:var(--marca); min-height:1.2em; margin:10px 0 0; font-size:.92rem;
+  transition: opacity .2s ease;
+}
+.login-card .msg.ok { color:var(--ok); }
+.login-card .forca {
+  display:grid; grid-template-columns:repeat(3,1fr); gap:4px; margin-top:8px;
+}
+.login-card .forca i {
+  height:4px; border-radius:2px; background:#e5ddd3; transition: background .2s ease;
+}
+.login-card .forca.n1 i:nth-child(1) { background:#c8102e; }
+.login-card .forca.n2 i:nth-child(1), .login-card .forca.n2 i:nth-child(2) { background:#d4a017; }
+.login-card .forca.n3 i { background:#1f7a4c; }
+.login-card .rodape {
+  text-align:center; margin-top:16px; color:#8a7b6c; font-size:.82rem;
+}
+.login-card .atalhos {
+  display:flex; justify-content:space-between; gap:8px; margin-top:4px;
+  font-size:.78rem; color:#8a7b6c;
+}
+.login-card .atalhos kbd {
+  font:inherit; border:1px solid #ddd; border-radius:4px; padding:0 5px; background:#f7f2ec;
+}
+@media (max-width: 860px) {
+  .login-cenario { grid-template-columns:1fr; gap:22px; }
+  .login-hero { text-align:center; order:0; }
+  .login-hero p { margin-inline:auto; }
+  .login-hero .linha { margin-inline:auto; }
+  .login-hero .stats { justify-content:center; }
+  .login-card { justify-self:center; max-width:440px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .login-fundo::before, .login-fundo::after, .login-card .topo-logo img, .login-particulas i {
+    animation: none !important;
+  }
+  .login-card { transform: none !important; }
+}
 
 .topo-tela { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px; flex-wrap:wrap; }
 .topo-tela h1 { margin:0; }
@@ -1785,66 +1995,198 @@ async function api(url, corpo) {
   return { ok: resposta.ok, status: resposta.status, pacote };
 }
 function telaLogin(modoCriar) {
-  const titulo = modoCriar ? "Criar administrador" : "Entrar";
+  const titulo = modoCriar ? "Criar administrador" : "Entrar no ringue";
   const sub = modoCriar
-    ? "Primeiro acesso neste servidor. Escolha usuário e senha do administrador."
-    : "Estoque, custos e preço das caneleiras PUNX FIGHT.";
+    ? "Primeiro acesso neste servidor. Defina o dono do painel."
+    : "Estoque, meta, custos e preço — mesmos números para toda a fábrica.";
   const extra = modoCriar
-    ? `<label class="campo"><span>Nome</span><div class="campo-ico"><i data-lucide="badge-check"></i>
+    ? `<label class="campo" data-campo><span>Nome</span><div class="campo-ico"><i class="ico" data-lucide="badge-check"></i>
        <input id="login-nome" autocomplete="name" placeholder="Seu nome"></div></label>`
     : "";
-  return `<div class="login-fundo"><div class="login-card">
-    <img src="/assets/logo.jpg" alt="PUNX FIGHT">
-    <h1>${titulo}</h1>
-    <p class="subtitulo">${sub}</p>
-    ${extra}
-    <label class="campo"><span>Usuário</span><div class="campo-ico"><i data-lucide="user"></i>
-      <input id="login-user" autocomplete="username" minlength="3" maxlength="40" placeholder="usuario"></div></label>
-    <label class="campo"><span>Senha</span><div class="campo-ico"><i data-lucide="lock"></i>
-      <input id="login-pass" type="password" minlength="3" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="•••"></div></label>
-    <button type="button" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> ${modoCriar ? "Criar e entrar" : "Entrar"}</button>
-    <p class="msg" id="login-msg"></p>
-    <p class="rodape">PUNX FIGHT · caneleiras · dados no servidor</p>
-  </div></div>`;
+  const forca = modoCriar
+    ? `<div class="forca" id="login-forca" aria-hidden="true"><i></i><i></i><i></i></div>`
+    : "";
+  const particulas = Array.from({ length: 18 }, (_, i) => {
+    const left = ((i * 37) % 100);
+    const top = ((i * 53) % 100);
+    const delay = ((i % 7) * 0.35).toFixed(2);
+    const dur = (4 + (i % 5) * 0.6).toFixed(1);
+    return `<i style="left:${left}%;top:${top}%;animation-delay:${delay}s;animation-duration:${dur}s"></i>`;
+  }).join("");
+  return `<div class="login-fundo" id="login-fundo">
+    <div class="login-particulas">${particulas}</div>
+    <div class="login-cenario">
+      <div class="login-hero">
+        <div class="selo"><b>PUNX</b> · fábrica de caneleiras</div>
+        <h2 class="marca-gigante">PUNX<span>FIGHT</span></h2>
+        <div class="linha"></div>
+        <p>O painel do chão de fábrica: meta do dia, estoque, preço e baixa rápida por QR.</p>
+        <div class="stats">
+          <em>Meta ao vivo</em>
+          <em>Estoque / QR</em>
+          <em>Dashboard TV</em>
+        </div>
+      </div>
+      <form class="login-card" id="login-card" autocomplete="on">
+        <div class="topo-logo">
+          <img src="/assets/logo.jpg" alt="PUNX FIGHT">
+          <div>
+            <strong>PUNX FIGHT</strong>
+            <span>${modoCriar ? "Setup inicial" : "Acesso da equipe"}</span>
+          </div>
+        </div>
+        <h1>${titulo}</h1>
+        <p class="subtitulo">${sub}</p>
+        ${extra}
+        <label class="campo" data-campo><span>Usuário</span><div class="campo-ico"><i class="ico" data-lucide="user"></i>
+          <input id="login-user" autocomplete="username" minlength="3" maxlength="40" placeholder="seu.login"></div></label>
+        <label class="campo" data-campo>
+          <span>Senha <small id="caps-aviso" hidden style="color:var(--marca);text-transform:none;letter-spacing:0">Caps Lock ligado</small></span>
+          <div class="campo-ico"><i class="ico" data-lucide="lock"></i>
+          <input id="login-pass" type="password" minlength="3" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="••••••">
+          <button type="button" class="ver-senha" id="ver-senha" title="Mostrar senha" aria-label="Mostrar senha"><i data-lucide="eye"></i></button>
+          </div>
+          ${forca}
+        </label>
+        <button type="submit" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> <span>${modoCriar ? "Criar e entrar" : "Entrar"}</span></button>
+        <p class="msg" id="login-msg" role="status"></p>
+        <p class="atalhos"><span>Enter para entrar</span><span><kbd>👁</kbd> ver senha</span></p>
+        <p class="rodape">Dados no servidor · tema ringue · PWA no celular</p>
+      </form>
+    </div>
+  </div>`;
 }
 let contaAtual = null;
+function forcaSenha(senha) {
+  let n = 0;
+  if (senha.length >= 3) n = 1;
+  if (senha.length >= 6) n = 2;
+  if (senha.length >= 8 && /[0-9]/.test(senha) && /[A-Za-z]/.test(senha)) n = 3;
+  return n;
+}
+function ligarLoginInterativo(modoCriar) {
+  const fundo = document.getElementById("login-fundo");
+  const card = document.getElementById("login-card");
+  const pass = document.getElementById("login-pass");
+  const user = document.getElementById("login-user");
+  const btn = document.getElementById("btn-entrar");
+  const ver = document.getElementById("ver-senha");
+  const forca = document.getElementById("login-forca");
+  const caps = document.getElementById("caps-aviso");
+  document.querySelectorAll("[data-campo]").forEach((campo) => {
+    const input = campo.querySelector("input");
+    if (!input) return;
+    const sync = () => campo.classList.toggle("focado", document.activeElement === input || !!input.value);
+    input.addEventListener("focus", sync);
+    input.addEventListener("blur", sync);
+    input.addEventListener("input", sync);
+    sync();
+  });
+  if (ver && pass) {
+    ver.addEventListener("click", () => {
+      const aberto = pass.type === "text";
+      pass.type = aberto ? "password" : "text";
+      ver.innerHTML = aberto ? '<i data-lucide="eye"></i>' : '<i data-lucide="eye-off"></i>';
+      ver.title = aberto ? "Mostrar senha" : "Ocultar senha";
+      icones();
+      pass.focus();
+    });
+  }
+  if (forca && pass) {
+    const pintar = () => {
+      forca.className = "forca n" + forcaSenha(pass.value || "");
+    };
+    pass.addEventListener("input", pintar);
+    pintar();
+  }
+  if (caps && pass) {
+    const checar = (ev) => {
+      try { caps.hidden = !ev.getModifierState("CapsLock"); } catch (e) { caps.hidden = true; }
+    };
+    pass.addEventListener("keydown", checar);
+    pass.addEventListener("keyup", checar);
+  }
+  if (fundo && card && !window.matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    const mover = (ev) => {
+      const r = fundo.getBoundingClientRect();
+      const x = ((ev.clientX - r.left) / r.width) * 100;
+      const y = ((ev.clientY - r.top) / r.height) * 100;
+      fundo.style.setProperty("--mx", x.toFixed(1) + "%");
+      fundo.style.setProperty("--my", y.toFixed(1) + "%");
+      const dx = (x - 50) / 50;
+      const dy = (y - 50) / 50;
+      card.style.transform = `perspective(900px) rotateY(${dx * 4}deg) rotateX(${-dy * 3}deg)`;
+    };
+    fundo.addEventListener("pointermove", mover);
+    fundo.addEventListener("pointerleave", () => {
+      card.style.transform = "";
+      fundo.style.setProperty("--mx", "50%");
+      fundo.style.setProperty("--my", "18%");
+    });
+  }
+  if (card) {
+    card.addEventListener("submit", (ev) => {
+      ev.preventDefault();
+      aoEntrar(!!modoCriar).catch(() => {
+        const msg = document.getElementById("login-msg");
+        if (msg) msg.textContent = "Não consegui entrar. Tente de novo.";
+        card.classList.remove("erro-shake");
+        void card.offsetWidth;
+        card.classList.add("erro-shake");
+      });
+    });
+  }
+  setTimeout(() => (user && user.focus()), 80);
+}
 async function aoEntrar(modoCriar) {
   const msg = document.getElementById("login-msg");
+  const card = document.getElementById("login-card");
+  const btn = document.getElementById("btn-entrar");
   const login = (document.getElementById("login-user").value || "").trim().toLowerCase();
   const senha = document.getElementById("login-pass").value || "";
   const nome = (document.getElementById("login-nome")?.value || "").trim() || login;
   if (login.length < 3 || senha.length < 3) {
-    msg.textContent = "Informe usuário e senha com pelo menos 3 caracteres.";
+    const erro = "Informe usuário e senha com pelo menos 3 caracteres.";
+    if (msg) { msg.textContent = erro; msg.classList.remove("ok"); }
+    if (card) { card.classList.remove("erro-shake"); void card.offsetWidth; card.classList.add("erro-shake"); }
+    toast(erro, "erro");
     return;
+  }
+  if (btn) {
+    btn.classList.add("carregando");
+    btn.innerHTML = '<span class="spin" aria-hidden="true"></span> <span>Entrando…</span>';
   }
   const url = modoCriar ? "/auth/setup" : "/auth/login";
   const { ok, pacote } = await api(url, { login, senha, nome });
   if (!ok) {
     const erro = (pacote && pacote.erro) || "Não consegui entrar.";
-    msg.textContent = erro;
+    if (msg) { msg.textContent = erro; msg.classList.remove("ok"); }
+    if (card) { card.classList.remove("erro-shake"); void card.offsetWidth; card.classList.add("erro-shake"); }
+    if (btn) {
+      btn.classList.remove("carregando");
+      btn.innerHTML = `<i data-lucide="log-in"></i> <span>${modoCriar ? "Criar e entrar" : "Entrar"}</span>`;
+      icones();
+    }
     toast(erro, "erro");
     return;
   }
+  if (msg) { msg.textContent = "Bem-vindo ao ringue."; msg.classList.add("ok"); }
+  tocar("ok");
   contaAtual = pacote.usuario;
   toast("Bem-vindo, " + (contaAtual.nome || contaAtual.login) + "!", "ok");
   await abrirPainel();
 }
 async function mostrarLogin() {
+  document.body.classList.add("modo-login");
   const porta = document.getElementById("porta");
   const { ok, pacote } = await api("/auth/status", {});
   const criar = ok && pacote && pacote.precisa_setup;
   porta.innerHTML = telaLogin(!!criar);
   icones();
-  document.getElementById("btn-entrar").addEventListener("click", () => {
-    aoEntrar(!!criar).catch(() => {
-      document.getElementById("login-msg").textContent = "Não consegui entrar. Tente de novo.";
-    });
-  });
-  document.getElementById("login-pass").addEventListener("keydown", (ev) => {
-    if (ev.key === "Enter") document.getElementById("btn-entrar").click();
-  });
+  ligarLoginInterativo(!!criar);
 }
 async function abrirPainel() {
+  document.body.classList.remove("modo-login");
   const falha = document.getElementById("falha");
   if (falha) falha.hidden = true;
   await enviar("salvar", "", null, true);
