@@ -1,6 +1,7 @@
-"""Arquivo SQLite compartilhado: usuários, sessão e números do painel.
+"""Persistência compartilhada: Postgres (hospedagem) ou SQLite (Docker/local).
 
-Todos que abrem o site no mesmo servidor leem e gravam este arquivo.
+Com DATABASE_URL os logins e números sobrevivem a reinícios.
+Sem DATABASE_URL, usa SQLite em pasta gravável (ou /tmp).
 """
 
 from __future__ import annotations
@@ -20,6 +21,19 @@ RAIZ = Path(__file__).resolve().parent
 ITERACOES = 100_000
 SESSAO_HORAS = 24 * 14
 _DATA: Path | None = None
+_PG = None
+
+
+def _database_url() -> str:
+    return (os.environ.get("DATABASE_URL") or "").strip()
+
+
+def _publicado() -> bool:
+    return bool((os.environ.get("CURSOR_APP_ID") or "").strip())
+
+
+def usa_postgres() -> bool:
+    return bool(_database_url())
 
 
 def _pasta_gravavel(caminho: Path) -> bool:
@@ -34,7 +48,6 @@ def _pasta_gravavel(caminho: Path) -> bool:
 
 
 def pasta_dados() -> Path:
-    """Pasta do SQLite. Se o disco do app for só leitura, usa /tmp."""
     global _DATA
     if _DATA is not None:
         return _DATA
@@ -48,7 +61,6 @@ def pasta_dados() -> Path:
         if _pasta_gravavel(caminho):
             _DATA = caminho.resolve()
             return _DATA
-    # Último recurso: diretório temporário do processo.
     import tempfile
 
     _DATA = Path(tempfile.mkdtemp(prefix="punx-fabrica-"))
@@ -59,32 +71,119 @@ def banco_path() -> Path:
     return pasta_dados() / "fabrica.sqlite"
 
 
-def _segredo() -> bytes:
-    bruto = os.environ.get("FABRICA_SECRET", "").strip()
-    if bruto:
-        return bruto.encode("utf-8")
-    # Sem segredo no ambiente: arquivo local só para desenvolvimento / hospedagem efêmera.
-    caminho = pasta_dados() / ".segredo_dev"
-    if caminho.is_file():
-        return caminho.read_bytes()
-    valor = secrets.token_bytes(32)
-    caminho.write_bytes(valor)
-    return valor
+def _pg():
+    global _PG
+    if _PG is not None:
+        return _PG
+    url = _database_url()
+    if not url:
+        return None
+    try:
+        import psycopg
+        from psycopg.rows import dict_row
+    except ImportError as exc:
+        raise RuntimeError("Instale psycopg para usar DATABASE_URL.") from exc
+    _PG = psycopg.Connection.connect(url, row_factory=dict_row, autocommit=False)
+    return _PG
 
 
-def conectar() -> sqlite3.Connection:
+def _sql(texto: str) -> str:
+    if usa_postgres():
+        return texto.replace("?", "%s")
+    return texto
+
+
+class _Cursor:
+    def __init__(self, rows, lastrowid=None):
+        self._rows = rows
+        self.lastrowid = lastrowid
+
+    def fetchone(self):
+        return self._rows[0] if self._rows else None
+
+    def fetchall(self):
+        return list(self._rows)
+
+
+class _SqliteConn:
+    def __init__(self, con: sqlite3.Connection):
+        self._con = con
+
+    def execute(self, sql: str, params=()):
+        cur = self._con.execute(sql, params)
+        rows = cur.fetchall()
+        return _Cursor(rows, cur.lastrowid)
+
+    def executescript(self, script: str):
+        self._con.executescript(script)
+
+    def commit(self):
+        self._con.commit()
+
+    def rollback(self):
+        self._con.rollback()
+
+    def close(self):
+        self._con.close()
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        self._con.close()
+
+
+class _PgConn:
+    def __init__(self, con):
+        self._con = con
+
+    def execute(self, sql: str, params=()):
+        with self._con.cursor() as cur:
+            cur.execute(_sql(sql), params)
+            try:
+                rows = cur.fetchall()
+            except Exception:
+                rows = []
+            return _Cursor(rows)
+
+    def executescript(self, script: str):
+        with self._con.cursor() as cur:
+            cur.execute(script)
+
+    def commit(self):
+        self._con.commit()
+
+    def rollback(self):
+        self._con.rollback()
+
+    def close(self):
+        # Pool simples: mantém a conexão de processo.
+        pass
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        pass
+
+
+def conectar():
+    if usa_postgres():
+        return _PgConn(_pg())
     pasta_dados()
     con = sqlite3.connect(banco_path(), timeout=30)
     con.row_factory = sqlite3.Row
     con.execute("PRAGMA journal_mode=WAL")
     con.execute("PRAGMA busy_timeout=20000")
-    return con
+    return _SqliteConn(con)
 
 
 def iniciar() -> None:
-    with conectar() as con:
-        con.executescript(
-            """
+    if _publicado() and not usa_postgres():
+        # No host publicado sem banco, /tmp apaga tudo a cada reinício.
+        # Ainda sobe com SQLite em /tmp para não quebrar a página.
+        pass
+    schema = """
             CREATE TABLE IF NOT EXISTS usuarios (
                 login TEXT PRIMARY KEY,
                 nome TEXT NOT NULL,
@@ -92,21 +191,27 @@ def iniciar() -> None:
                 salt TEXT NOT NULL,
                 perfil TEXT NOT NULL CHECK (perfil IN ('admin', 'operador')),
                 ativo INTEGER NOT NULL DEFAULT 1,
-                criado_em REAL NOT NULL
+                criado_em DOUBLE PRECISION NOT NULL
             );
             CREATE TABLE IF NOT EXISTS sessoes (
                 token TEXT PRIMARY KEY,
                 login TEXT NOT NULL,
-                expira REAL NOT NULL,
-                FOREIGN KEY (login) REFERENCES usuarios(login)
+                expira DOUBLE PRECISION NOT NULL
             );
             CREATE TABLE IF NOT EXISTS painel (
                 id INTEGER PRIMARY KEY CHECK (id = 1),
                 estado_json TEXT NOT NULL,
-                atualizado_em REAL NOT NULL
+                atualizado_em DOUBLE PRECISION NOT NULL
             );
             """
-        )
+    with conectar() as con:
+        if usa_postgres():
+            for stmt in schema.split(";"):
+                pedaco = stmt.strip()
+                if pedaco:
+                    con.execute(pedaco)
+        else:
+            con.executescript(schema)
         row = con.execute("SELECT id FROM painel WHERE id = 1").fetchone()
         if row is None:
             est = modelo.estado_inicial()
@@ -130,8 +235,8 @@ def conferir_senha(senha: str, salt_hex: str, digest_hex: str) -> bool:
 
 def tem_usuarios() -> bool:
     with conectar() as con:
-        n = con.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()["n"]
-    return n > 0
+        row = con.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()
+    return int(row["n"] if isinstance(row, dict) else row[0]) > 0
 
 
 def criar_admin(login: str, nome: str, senha: str) -> str | None:
@@ -139,15 +244,18 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
     nome = (nome or "").strip()[:80]
     if not login or not nome:
         return "Informe o nome e o login."
-    if len(senha or "") < 4:
-        return "A senha precisa ter pelo menos 4 caracteres."
+    if len(senha or "") < 6:
+        return "A senha precisa ter pelo menos 6 caracteres."
     salt, digest = hash_senha(senha)
     with conectar() as con:
-        # Trava a criação do primeiro admin para não haver corrida entre dois pedidos.
-        con.execute("BEGIN IMMEDIATE")
-        n = con.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()["n"]
+        if usa_postgres():
+            con.execute("SELECT pg_advisory_xact_lock(424242)")
+        else:
+            con.execute("BEGIN IMMEDIATE")
+        row = con.execute("SELECT COUNT(*) AS n FROM usuarios").fetchone()
+        n = int(row["n"] if isinstance(row, dict) else row[0])
         if n > 0:
-            con.execute("ROLLBACK")
+            con.rollback()
             return "Já existe administrador. Entre com seu usuário."
         try:
             con.execute(
@@ -155,8 +263,8 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
                 (login, nome, digest, salt, time.time()),
             )
             con.commit()
-        except sqlite3.IntegrityError:
-            con.execute("ROLLBACK")
+        except Exception:
+            con.rollback()
             return "Já existe administrador. Entre com seu usuário."
     return None
 
@@ -166,8 +274,8 @@ def criar_operador(login: str, nome: str, senha: str) -> str | None:
     nome = (nome or "").strip()[:80]
     if not login or not nome:
         return "Informe o nome e o login."
-    if len(senha or "") < 4:
-        return "A senha precisa ter pelo menos 4 caracteres."
+    if len(senha or "") < 6:
+        return "A senha precisa ter pelo menos 6 caracteres."
     salt, digest = hash_senha(senha)
     try:
         with conectar() as con:
@@ -176,7 +284,7 @@ def criar_operador(login: str, nome: str, senha: str) -> str | None:
                 (login, nome, digest, salt, time.time()),
             )
             con.commit()
-    except sqlite3.IntegrityError:
+    except Exception:
         return "Já existe um usuário com este login."
     return None
 
@@ -185,9 +293,14 @@ def autenticar(login: str, senha: str) -> tuple[dict | None, str | None]:
     login = (login or "").strip().casefold()[:40]
     with conectar() as con:
         row = con.execute("SELECT * FROM usuarios WHERE login = ?", (login,)).fetchone()
-    if row is None or not conferir_senha(senha or "", row["salt"], row["senha_hash"]):
+    if row is None:
         return None, "Usuário ou senha não conferem."
-    if not row["ativo"]:
+    salt = row["salt"]
+    digest = row["senha_hash"]
+    ativo = row["ativo"]
+    if not conferir_senha(senha or "", salt, digest):
+        return None, "Usuário ou senha não conferem."
+    if not ativo:
         return None, "Este usuário está desativado."
     return {"login": row["login"], "nome": row["nome"], "perfil": row["perfil"]}, None
 
@@ -226,7 +339,7 @@ def usuario_da_sessao(token: str | None) -> dict | None:
             """,
             (token,),
         ).fetchone()
-        if row is None or row["expira"] < agora or not row["ativo"]:
+        if row is None or float(row["expira"]) < agora or not row["ativo"]:
             if row is not None:
                 con.execute("DELETE FROM sessoes WHERE token = ?", (token,))
                 con.commit()
@@ -258,4 +371,7 @@ def salvar_estado(est: dict) -> None:
 
 
 def cookie_seguro() -> bool:
-    return os.environ.get("FABRICA_HTTPS", "").strip() in {"1", "true", "yes"}
+    if os.environ.get("FABRICA_HTTPS", "").strip() in {"1", "true", "yes"}:
+        return True
+    # Host publicado costuma ser HTTPS.
+    return _publicado()

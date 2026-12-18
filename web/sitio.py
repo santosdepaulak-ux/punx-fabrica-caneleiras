@@ -9,6 +9,7 @@ import calculos
 import estado as modelo
 import formato
 import persistencia
+import pdfrel
 from pathlib import Path
 
 from starlette.applications import Starlette
@@ -155,7 +156,7 @@ def pagina_custos(est, avisos) -> str:
         )
     fixo_peca = calculos.custo_producao(total, dias, 0, est["producao_dia"])["fixo_peca"]
     return (
-        "<h1>Custos fixos</h1>"
+        cabecalho_tela("Custos fixos", "Gastos mensais da fábrica.")
         + notas(avisos)
         + nota(
             "Lance aqui o que a fábrica paga por mês, em reais. "
@@ -227,7 +228,7 @@ def pagina_ml(est, avisos) -> str:
     comissao = est["comissao_ml"]
     linhas, totais, _ = _tabela_vendas("ml", est["ml"], comissao, 0, False)
     return (
-        "<h1>Mercado Livre</h1>"
+        cabecalho_tela("Mercado Livre", "Vendas e comissão do canal.")
         + notas(avisos)
         + nota(
             "A comissão padrão da tarifa Clássica é 10,50%. "
@@ -291,7 +292,7 @@ def pagina_shopee(est, avisos) -> str:
             + ". Se for o caso, troque a faixa ou separe as vendas."
         )
     return (
-        "<h1>Shopee</h1>"
+        cabecalho_tela("Shopee", "Vendas, % e taxa fixa por faixa.")
         + notas(avisos)
         + nota(
             "A comissão padrão é 14%, mais uma taxa fixa por item, conforme a faixa de preço. "
@@ -421,7 +422,7 @@ def pagina_painel(est, avisos) -> str:
         )
     valor = formato.moeda
     return (
-        "<h1>Painel</h1>"
+        cabecalho_tela("Produção e preço", "Custo do dia e preço sugerido.")
         + notas(avisos)
         + nota(
             "Esta é a tela principal. A produção do dia e os materiais consumidos hoje formam o custo de uma caneleira. "
@@ -571,7 +572,7 @@ def pagina_estoque(est, avisos) -> str:
     if est["conv_metros"] and est["conv_largura"]:
         area_rolo = est["conv_metros"] * est["conv_largura"]
     return (
-        "<h1>Estoque</h1>"
+        cabecalho_tela("Estoque", "Quanto ainda dá para produzir.")
         + notas(avisos)
         + nota(
             "O estoque de tecido, espuma, EVA e courvin entra em metros quadrados. "
@@ -620,7 +621,69 @@ def pagina_estoque(est, avisos) -> str:
     )
 
 
+
+def pagina_gestao(est, avisos) -> str:
+    custos = modelo.custos(est)
+    caps = modelo.capacidades(est)
+    menor, nomes = calculos.gargalo([(n, p) for n, p, _ in caps])
+    alertas = []
+    for nome, pecas, _ in caps:
+        if pecas is not None and pecas <= 2:
+            alertas.append(f"Estoque baixo: {e(nome)} ({e(formato.inteiro(pecas))} peç.)")
+    if float(est.get("margem") or 0) + float(est.get("comissao_ml") or 0) >= 100:
+        alertas.append("Margem + comissão do Mercado Livre está em 100% ou mais.")
+    if float(est.get("margem") or 0) + float(est.get("comissao_shopee") or 0) >= 100:
+        alertas.append("Margem + comissão da Shopee está em 100% ou mais.")
+    if not est.get("producao_dia"):
+        alertas.append("Informe a produção do dia no Painel para fechar o custo por peça.")
+    lista_alerta = (
+        "<ul class='lista-alerta'>" + "".join(f"<li><i data-lucide='triangle-alert'></i> {a}</li>" for a in alertas) + "</ul>"
+        if alertas
+        else "<p class='ok-linha'><i data-lucide='check-circle-2'></i> Nenhum alerta agora.</p>"
+    )
+    return (
+        cabecalho_tela("Gestão do dia", "Visão rápida do que importa agora.")
+        + notas(avisos)
+        + cards(
+            [
+                ("Custo / caneleira", formato.moeda(custos["total_peca"]), "Fixo do dia + materiais ÷ produção.", "calculator"),
+                ("Produção hoje", formato.inteiro(est.get("producao_dia")), "Lançada no Painel.", "factory"),
+                ("Ainda possíveis", formato.inteiro(menor) if menor is not None else "—", calculos.juntar_nomes(nomes) or "Complete o estoque.", "package"),
+                ("Fixo do mês", formato.moeda(custos["fixo_mes"]), "Soma dos custos fixos.", "wallet"),
+            ]
+        )
+        + "<div class='painel-duplo'>"
+        + "<section class='bloco'>"
+        + "<h2>Alertas</h2>"
+        + lista_alerta
+        + "</section>"
+        + "<section class='bloco'>"
+        + "<h2>Atalhos</h2>"
+        + "<div class='atalhos'>"
+        + "<button type='button' data-acao='pagina' data-extra='Painel'><i data-lucide='layout-dashboard'></i> Lançar produção</button>"
+        + "<button type='button' data-acao='pagina' data-extra='Estoque'><i data-lucide='package'></i> Atualizar estoque</button>"
+        + "<button type='button' data-acao='pagina' data-extra='Custos fixos'><i data-lucide='wallet'></i> Custos fixos</button>"
+        + "<button type='button' id='btn-pdf-atalho'><i data-lucide='file-down'></i> Baixar PDF desta visão</button>"
+        + "</div>"
+        + "<p class='miudo'>Dica: use o botão vermelho <strong>Baixar PDF</strong> no topo de qualquer tela.</p>"
+        + "</section></div>"
+    )
+
+
+def cabecalho_tela(titulo: str, sub: str = "") -> str:
+    sub_html = f"<p class='miudo subtela'>{e(sub)}</p>" if sub else ""
+    return (
+        "<div class='topo-tela'>"
+        f"<div><h1>{e(titulo)}</h1>{sub_html}</div>"
+        "<button type='button' class='btn-pdf' id='btn-pdf'>"
+        "<i data-lucide='file-down'></i> Baixar PDF</button>"
+        "</div>"
+    )
+
+
+
 PAGINA_DE = {
+    "Gestão": pagina_gestao,
     "Custos fixos": pagina_custos,
     "Mercado Livre": pagina_ml,
     "Shopee": pagina_shopee,
@@ -630,6 +693,7 @@ PAGINA_DE = {
 
 
 ICONES_MENU = {
+    "Gestão": "gauge",
     "Custos fixos": "wallet",
     "Mercado Livre": "store",
     "Shopee": "shopping-bag",
@@ -789,6 +853,22 @@ tr.gargalo { background:var(--marca-clara); }
 }
 .login-card .msg { color:var(--marca); min-height:1.2em; margin:8px 0 0; font-size:.92rem; }
 .login-card .rodape { text-align:center; margin-top:16px; color:var(--secundario); font-size:.85rem; }
+
+.topo-tela { display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:8px; flex-wrap:wrap; }
+.topo-tela h1 { margin:0; }
+.subtela { margin:4px 0 0; }
+.btn-pdf, #btn-pdf-atalho {
+  background:var(--marca) !important; color:#fff !important; border-color:var(--marca-escura) !important;
+  font-weight:700; width:auto !important; justify-content:center;
+}
+.painel-duplo { display:grid; grid-template-columns:1.1fr .9fr; gap:14px; margin-top:16px; }
+.bloco { background:#fff; border:1px solid var(--linha); border-radius:12px; padding:14px; box-shadow:0 10px 24px rgba(17,17,17,.05); }
+.lista-alerta { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.lista-alerta li { display:flex; gap:8px; align-items:flex-start; background:var(--marca-clara); border:1px solid var(--marca); border-radius:10px; padding:10px 12px; }
+.ok-linha { display:flex; gap:8px; align-items:center; color:#111; }
+.atalhos { display:grid; gap:8px; }
+.atalhos button { width:100%; justify-content:flex-start; }
+
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
   .faixa { flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; }
@@ -812,6 +892,7 @@ tr.gargalo { background:var(--marca-clara); }
   td input { min-width:7.5rem; }
   .pista { display:block; }
   h1 { font-size:1.45rem; scroll-margin-top:64px; }
+  .painel-duplo { grid-template-columns:1fr; }
 }
 """
 
@@ -880,8 +961,8 @@ async function aoEntrar(modoCriar) {
   const login = (document.getElementById("login-user").value || "").trim().toLowerCase();
   const senha = document.getElementById("login-pass").value || "";
   const nome = (document.getElementById("login-nome")?.value || "").trim() || login;
-  if (!login || senha.length < 4) {
-    msg.textContent = "Informe usuário e senha com pelo menos 4 caracteres.";
+  if (!login || senha.length < 6) {
+    msg.textContent = "Informe usuário e senha com pelo menos 6 caracteres.";
     return;
   }
   const url = modoCriar ? "/auth/setup" : "/auth/login";
@@ -913,6 +994,27 @@ async function abrirPainel() {
   if (falha) falha.hidden = true;
   await enviar("salvar", "", null, true);
 }
+
+async function baixarPdf() {
+  const resposta = await fetch("/pdf", {
+    method: "POST",
+    credentials: "same-origin",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ estado: coletar() })
+  });
+  if (resposta.status === 401) { contaAtual = null; await mostrarLogin(); return; }
+  if (!resposta.ok) throw new Error("pdf");
+  const blob = await resposta.blob();
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  const disp = resposta.headers.get("Content-Disposition") || "";
+  const m = /filename=\"?([^\";]+)\"?/.exec(disp);
+  link.href = url;
+  link.download = m ? m[1] : "relatorio-punx.pdf";
+  link.click();
+  URL.revokeObjectURL(url);
+}
+
 let pedido = 0;
 async function enviar(acao, extra, estado, forcarServidor) {
   clearTimeout(espera);
@@ -952,6 +1054,12 @@ async function enviar(acao, extra, estado, forcarServidor) {
 let espera = 0;
 function ligar() {
   icones();
+
+  const pdfBtn = document.getElementById("btn-pdf");
+  if (pdfBtn) pdfBtn.addEventListener("click", () => baixarPdf().catch(falha));
+  const pdfAtalho = document.getElementById("btn-pdf-atalho");
+  if (pdfAtalho) pdfAtalho.addEventListener("click", () => baixarPdf().catch(falha));
+
   const quem = contaAtual;
   const elQuem = document.getElementById("quem-esta");
   if (elQuem && quem) elQuem.textContent = `${quem.nome} · ${quem.perfil}`;
@@ -1233,6 +1341,34 @@ async def calcular(request: Request):
     return JSONResponse({"html": miolo(est, avisos), "estado": est, "usuario": user})
 
 
+
+async def gerar_pdf(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    try:
+        atual = persistencia.ler_estado()
+        if bruto.get("estado") is not None:
+            est = modelo.normalizar(bruto.get("estado"))
+            est = _aplicar_papel(est, user, atual)
+        else:
+            est = atual
+        conteudo = pdfrel.montar(est, user.get("nome") or user.get("login") or "usuário")
+    except Exception:
+        return PlainTextResponse("Não consegui gerar o PDF.", status_code=400)
+    nome = f"punx-{(est.get('pagina') or 'painel').lower().replace(' ', '-')}.pdf"
+    return Response(
+        conteudo,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
+
+
 async def saude(request: Request):
     return PlainTextResponse("ok")
 
@@ -1244,6 +1380,7 @@ app = Starlette(
     routes=[
         Route("/", inicio),
         Route("/calcular", calcular, methods=["POST"]),
+        Route("/pdf", gerar_pdf, methods=["POST"]),
         Route("/auth/status", auth_status, methods=["POST"]),
         Route("/auth/me", auth_me, methods=["POST"]),
         Route("/auth/setup", auth_setup, methods=["POST"]),

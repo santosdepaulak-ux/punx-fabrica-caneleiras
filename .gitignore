@@ -12,5 +12,6 @@ web/data/*
 data/*
 !data/.gitignore
 .env
+.pglite/
 relatorios/*.pdf
 .streamlit/secrets.toml

@@ -4,4 +4,5 @@ openpyxl
 fpdf2
 streamlit-autorefresh
 starlette
-uvicorn
+uvicorn[standard]
+psycopg[binary]

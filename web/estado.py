@@ -8,7 +8,7 @@ from __future__ import annotations
 import calculos
 import formato
 
-PAGINAS = ("Custos fixos", "Mercado Livre", "Shopee", "Painel", "Estoque")
+PAGINAS = ("Gestão", "Custos fixos", "Mercado Livre", "Shopee", "Painel", "Estoque")
 
 LIMITE = {
     "custos": 40,
@@ -64,7 +64,7 @@ OUTROS = (
 
 def estado_inicial() -> dict:
     return {
-        "pagina": "Custos fixos",
+        "pagina": "Gestão",
         "dias_mes": 30,
         "comissao_ml": 10.5,
         "comissao_shopee": 14.0,
@@ -145,7 +145,7 @@ def normalizar(bruto) -> dict:
     if not isinstance(bruto, dict):
         return base
     pagina = _texto(bruto.get("pagina"))
-    base["pagina"] = pagina if pagina in PAGINAS else "Custos fixos"
+    base["pagina"] = pagina if pagina in PAGINAS else "Gestão"
     base["dias_mes"] = _inteiro(bruto.get("dias_mes"), 1, 31, 30)
     base["producao_dia"] = _inteiro(bruto.get("producao_dia"), 0, 100000, 0)
     base["comissao_ml"] = _percentual(bruto.get("comissao_ml"), 10.5)
