@@ -20,3 +20,11 @@ CREATE TABLE IF NOT EXISTS painel (
     estado_json TEXT NOT NULL,
     atualizado_em DOUBLE PRECISION NOT NULL
 );
+
+CREATE TABLE IF NOT EXISTS producao_diaria (
+    dia TEXT PRIMARY KEY,
+    quantidade INTEGER NOT NULL,
+    observacao TEXT NOT NULL DEFAULT '',
+    login TEXT NOT NULL,
+    atualizado_em DOUBLE PRECISION NOT NULL
+);

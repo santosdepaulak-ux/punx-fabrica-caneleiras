@@ -8,7 +8,16 @@ from __future__ import annotations
 import calculos
 import formato
 
-PAGINAS = ("Gestão", "Custos fixos", "Mercado Livre", "Shopee", "Painel", "Estoque")
+PAGINAS = (
+    "Gestão",
+    "Meta diária",
+    "Custos fixos",
+    "Mercado Livre",
+    "Shopee",
+    "Painel",
+    "Estoque",
+    "Usuários",
+)
 
 LIMITE = {
     "custos": 40,
@@ -71,6 +80,7 @@ def estado_inicial() -> dict:
         "taxa_fixa_shopee": 20.0,
         "faixa_shopee": calculos.FAIXA_SHOPEE_PADRAO,
         "producao_dia": 0,
+        "meta_dia": 20,
         "margem": 30.0,
         "ultima_baixa": "",
         "conv_metros": None,
@@ -148,6 +158,7 @@ def normalizar(bruto) -> dict:
     base["pagina"] = pagina if pagina in PAGINAS else "Gestão"
     base["dias_mes"] = _inteiro(bruto.get("dias_mes"), 1, 31, 30)
     base["producao_dia"] = _inteiro(bruto.get("producao_dia"), 0, 100000, 0)
+    base["meta_dia"] = _inteiro(bruto.get("meta_dia"), 0, 100000, 20)
     base["comissao_ml"] = _percentual(bruto.get("comissao_ml"), 10.5)
     base["comissao_shopee"] = _percentual(bruto.get("comissao_shopee"), 14.0)
     taxa = _numero(bruto.get("taxa_fixa_shopee"))

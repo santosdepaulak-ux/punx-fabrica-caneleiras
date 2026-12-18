@@ -203,6 +203,13 @@ def iniciar() -> None:
                 estado_json TEXT NOT NULL,
                 atualizado_em DOUBLE PRECISION NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS producao_diaria (
+                dia TEXT PRIMARY KEY,
+                quantidade INTEGER NOT NULL,
+                observacao TEXT NOT NULL DEFAULT '',
+                login TEXT NOT NULL,
+                atualizado_em DOUBLE PRECISION NOT NULL
+            );
             """
     with conectar() as con:
         if usa_postgres():
@@ -270,8 +277,15 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
 
 
 def criar_operador(login: str, nome: str, senha: str) -> str | None:
+    return criar_usuario(login, nome, senha, "operador")
+
+
+def criar_usuario(login: str, nome: str, senha: str, perfil: str = "operador") -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
+    perfil = (perfil or "operador").strip().casefold()
+    if perfil not in {"admin", "operador"}:
+        return "Perfil inválido. Use admin ou operador."
     if not login or not nome:
         return "Informe o nome e o login."
     if len(senha or "") < 6:
@@ -280,13 +294,181 @@ def criar_operador(login: str, nome: str, senha: str) -> str | None:
     try:
         with conectar() as con:
             con.execute(
-                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, 'operador', 1, ?)",
-                (login, nome, digest, salt, time.time()),
+                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, ?, 1, ?)",
+                (login, nome, digest, salt, perfil, time.time()),
             )
             con.commit()
     except Exception:
         return "Já existe um usuário com este login."
     return None
+
+
+def _row_usuario(row) -> dict:
+    return {
+        "login": row["login"],
+        "nome": row["nome"],
+        "perfil": row["perfil"],
+        "ativo": int(row["ativo"]),
+        "criado_em": float(row["criado_em"]),
+    }
+
+
+def listar_usuarios() -> list[dict]:
+    with conectar() as con:
+        rows = con.execute(
+            "SELECT login, nome, perfil, ativo, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
+        ).fetchall()
+    return [_row_usuario(row) for row in rows]
+
+
+def contar_admins_ativos(exceto: str | None = None) -> int:
+    with conectar() as con:
+        if exceto:
+            row = con.execute(
+                "SELECT COUNT(*) AS n FROM usuarios WHERE perfil = 'admin' AND ativo = 1 AND login <> ?",
+                (exceto,),
+            ).fetchone()
+        else:
+            row = con.execute(
+                "SELECT COUNT(*) AS n FROM usuarios WHERE perfil = 'admin' AND ativo = 1"
+            ).fetchone()
+    return int(row["n"] if isinstance(row, dict) else row[0])
+
+
+def atualizar_usuario(
+    login: str,
+    *,
+    perfil: str | None = None,
+    ativo: int | None = None,
+    nome: str | None = None,
+    quem: str | None = None,
+) -> str | None:
+    login = (login or "").strip().casefold()[:40]
+    if not login:
+        return "Informe o login."
+    with conectar() as con:
+        row = con.execute("SELECT * FROM usuarios WHERE login = ?", (login,)).fetchone()
+        if row is None:
+            return "Usuário não encontrado."
+        novo_perfil = row["perfil"] if perfil is None else str(perfil).strip().casefold()
+        if novo_perfil not in {"admin", "operador"}:
+            return "Perfil inválido. Use admin ou operador."
+        novo_ativo = int(row["ativo"] if ativo is None else (1 if int(ativo) else 0))
+        novo_nome = row["nome"] if nome is None else (nome or "").strip()[:80]
+        if not novo_nome:
+            return "Informe o nome."
+        # Não deixar a fábrica sem administrador ativo.
+        era_admin_ativo = row["perfil"] == "admin" and int(row["ativo"]) == 1
+        fica_admin_ativo = novo_perfil == "admin" and novo_ativo == 1
+        if era_admin_ativo and not fica_admin_ativo:
+            outros = con.execute(
+                "SELECT COUNT(*) AS n FROM usuarios WHERE perfil = 'admin' AND ativo = 1 AND login <> ?",
+                (login,),
+            ).fetchone()
+            if int(outros["n"] if isinstance(outros, dict) else outros[0]) < 1:
+                return "Precisa ficar pelo menos um administrador ativo."
+        if quem and quem == login and novo_ativo == 0:
+            return "Você não pode desativar a própria conta."
+        con.execute(
+            "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ? WHERE login = ?",
+            (novo_nome, novo_perfil, novo_ativo, login),
+        )
+        if novo_ativo == 0:
+            con.execute("DELETE FROM sessoes WHERE login = ?", (login,))
+        con.commit()
+    return None
+
+
+def lancar_producao(dia: str, quantidade: int, observacao: str, login: str) -> str | None:
+    dia = (dia or "").strip()[:10]
+    if len(dia) != 10 or dia[4] != "-" or dia[7] != "-":
+        return "Data inválida. Use AAAA-MM-DD."
+    try:
+        qtd = int(quantidade)
+    except (TypeError, ValueError):
+        return "Informe a quantidade produzida."
+    if qtd < 0 or qtd > 100000:
+        return "Quantidade fora do limite (0 a 100000)."
+    obs = (observacao or "").strip()[:200]
+    login = (login or "").strip().casefold()[:40] or "sistema"
+    with conectar() as con:
+        con.execute(
+            """
+            INSERT INTO producao_diaria (dia, quantidade, observacao, login, atualizado_em)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(dia) DO UPDATE SET
+              quantidade = excluded.quantidade,
+              observacao = excluded.observacao,
+              login = excluded.login,
+              atualizado_em = excluded.atualizado_em
+            """,
+            (dia, qtd, obs, login, time.time()),
+        )
+        con.commit()
+    return None
+
+
+def apagar_producao(dia: str) -> str | None:
+    dia = (dia or "").strip()[:10]
+    if not dia:
+        return "Informe o dia."
+    with conectar() as con:
+        con.execute("DELETE FROM producao_diaria WHERE dia = ?", (dia,))
+        con.commit()
+    return None
+
+
+def listar_producao(limite: int = 62) -> list[dict]:
+    limite = max(1, min(int(limite or 62), 366))
+    with conectar() as con:
+        rows = con.execute(
+            """
+            SELECT dia, quantidade, observacao, login, atualizado_em
+            FROM producao_diaria
+            ORDER BY dia DESC
+            LIMIT ?
+            """,
+            (limite,),
+        ).fetchall()
+    saida = []
+    for row in rows:
+        saida.append(
+            {
+                "dia": row["dia"],
+                "quantidade": int(row["quantidade"]),
+                "observacao": row["observacao"] or "",
+                "login": row["login"],
+                "atualizado_em": float(row["atualizado_em"]),
+            }
+        )
+    return saida
+
+
+def producao_do_mes(ano_mes: str) -> list[dict]:
+    """ano_mes no formato AAAA-MM."""
+    prefixo = (ano_mes or "").strip()[:7]
+    if len(prefixo) != 7:
+        return []
+    with conectar() as con:
+        rows = con.execute(
+            """
+            SELECT dia, quantidade, observacao, login, atualizado_em
+            FROM producao_diaria
+            WHERE dia LIKE ?
+            ORDER BY dia ASC
+            """,
+            (prefixo + "%",),
+        ).fetchall()
+    return [
+        {
+            "dia": row["dia"],
+            "quantidade": int(row["quantidade"]),
+            "observacao": row["observacao"] or "",
+            "login": row["login"],
+            "atualizado_em": float(row["atualizado_em"]),
+        }
+        for row in rows
+    ]
 
 
 def autenticar(login: str, senha: str) -> tuple[dict | None, str | None]:

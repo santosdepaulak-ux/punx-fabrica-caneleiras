@@ -2,16 +2,18 @@
 
 from __future__ import annotations
 
+import calendar
 import html
 import json
+from datetime import date, datetime, timezone
+from pathlib import Path
+from zoneinfo import ZoneInfo
 
 import calculos
 import estado as modelo
 import formato
 import persistencia
 import pdfrel
-from pathlib import Path
-
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
@@ -20,6 +22,19 @@ from starlette.staticfiles import StaticFiles
 
 PAGINA = HTMLResponse
 ASSETS = Path(__file__).resolve().parent / "assets"
+FUSO = ZoneInfo("America/Sao_Paulo")
+
+
+def hoje_local() -> date:
+    return datetime.now(FUSO).date()
+
+
+def data_br(iso: str) -> str:
+    try:
+        d = date.fromisoformat(iso[:10])
+    except ValueError:
+        return iso
+    return d.strftime("%d/%m/%Y")
 
 
 def e(valor) -> str:
@@ -626,6 +641,10 @@ def pagina_gestao(est, avisos) -> str:
     custos = modelo.custos(est)
     caps = modelo.capacidades(est)
     menor, nomes = calculos.gargalo([(n, p) for n, p, _ in caps])
+    hoje = hoje_local().isoformat()
+    lancamento = next((item for item in persistencia.listar_producao(40) if item["dia"] == hoje), None)
+    meta = int(est.get("meta_dia") or 0)
+    produzido = int(lancamento["quantidade"]) if lancamento else int(est.get("producao_dia") or 0)
     alertas = []
     for nome, pecas, _ in caps:
         if pecas is not None and pecas <= 2:
@@ -634,8 +653,13 @@ def pagina_gestao(est, avisos) -> str:
         alertas.append("Margem + comissão do Mercado Livre está em 100% ou mais.")
     if float(est.get("margem") or 0) + float(est.get("comissao_shopee") or 0) >= 100:
         alertas.append("Margem + comissão da Shopee está em 100% ou mais.")
-    if not est.get("producao_dia"):
-        alertas.append("Informe a produção do dia no Painel para fechar o custo por peça.")
+    if not est.get("producao_dia") and not lancamento:
+        alertas.append("Lance a produção de hoje na aba Meta diária.")
+    elif meta > 0 and produzido < meta:
+        alertas.append(
+            f"Meta de hoje: {e(formato.inteiro(meta))} · feito {e(formato.inteiro(produzido))} "
+            f"(faltam {e(formato.inteiro(meta - produzido))})."
+        )
     lista_alerta = (
         "<ul class='lista-alerta'>" + "".join(f"<li><i data-lucide='triangle-alert'></i> {a}</li>" for a in alertas) + "</ul>"
         if alertas
@@ -647,9 +671,9 @@ def pagina_gestao(est, avisos) -> str:
         + cards(
             [
                 ("Custo / caneleira", formato.moeda(custos["total_peca"]), "Fixo do dia + materiais ÷ produção.", "calculator"),
-                ("Produção hoje", formato.inteiro(est.get("producao_dia")), "Lançada no Painel.", "factory"),
+                ("Produção hoje", formato.inteiro(produzido), "Lançada na Meta diária / Painel.", "factory"),
+                ("Meta do dia", formato.inteiro(meta) if meta else "—", "Meta em caneleiras (pernas).", "target"),
                 ("Ainda possíveis", formato.inteiro(menor) if menor is not None else "—", calculos.juntar_nomes(nomes) or "Complete o estoque.", "package"),
-                ("Fixo do mês", formato.moeda(custos["fixo_mes"]), "Soma dos custos fixos.", "wallet"),
             ]
         )
         + "<div class='painel-duplo'>"
@@ -660,12 +684,244 @@ def pagina_gestao(est, avisos) -> str:
         + "<section class='bloco'>"
         + "<h2>Atalhos</h2>"
         + "<div class='atalhos'>"
-        + "<button type='button' data-acao='pagina' data-extra='Painel'><i data-lucide='layout-dashboard'></i> Lançar produção</button>"
+        + "<button type='button' data-acao='pagina' data-extra='Meta diária'><i data-lucide='target'></i> Lançar meta do dia</button>"
+        + "<button type='button' data-acao='pagina' data-extra='Painel'><i data-lucide='layout-dashboard'></i> Custos e preço</button>"
         + "<button type='button' data-acao='pagina' data-extra='Estoque'><i data-lucide='package'></i> Atualizar estoque</button>"
-        + "<button type='button' data-acao='pagina' data-extra='Custos fixos'><i data-lucide='wallet'></i> Custos fixos</button>"
         + "<button type='button' id='btn-pdf-atalho'><i data-lucide='file-down'></i> Baixar PDF desta visão</button>"
         + "</div>"
         + "<p class='miudo'>Dica: use o botão vermelho <strong>Baixar PDF</strong> no topo de qualquer tela.</p>"
+        + "</section></div>"
+    )
+
+
+def _barra_meta(feito: int, meta: int, rotulo: str) -> str:
+    if meta <= 0:
+        pct = 0
+        texto = "Defina a meta diária para acompanhar o ritmo."
+    else:
+        pct = min(100, int(round(100 * feito / meta)))
+        texto = f"{formato.inteiro(feito)} de {formato.inteiro(meta)} · {formato.inteiro(pct)}%"
+    classe = "bateu" if meta > 0 and feito >= meta else ("quase" if meta > 0 and pct >= 70 else "")
+    return (
+        f"<div class='meta-card {classe}'>"
+        f"<div class='meta-topo'><span>{e(rotulo)}</span><strong>{e(texto)}</strong></div>"
+        f"<div class='meta-trilha' aria-hidden='true'><span class='meta-preenche' style='--meta:{pct}%'></span></div>"
+        "</div>"
+    )
+
+
+def pagina_meta(est, avisos, user=None) -> str:
+    hoje = hoje_local()
+    ano_mes = hoje.strftime("%Y-%m")
+    meta = int(est.get("meta_dia") or 0)
+    lancamentos = persistencia.producao_do_mes(ano_mes)
+    por_dia = {item["dia"]: item for item in lancamentos}
+    hoje_iso = hoje.isoformat()
+    atual = por_dia.get(hoje_iso)
+    qtd_hoje = int(atual["quantidade"]) if atual else 0
+    obs_hoje = atual["observacao"] if atual else ""
+    dias_mes = calendar.monthrange(hoje.year, hoje.month)[1]
+    meta_mes = meta * dias_mes
+    total_mes = sum(item["quantidade"] for item in lancamentos)
+    dias_com_lancamento = len(lancamentos)
+    dias_bateu = sum(1 for item in lancamentos if meta > 0 and item["quantidade"] >= meta)
+    # Calendário visual do mês
+    celulas = []
+    primeiro_weekday = date(hoje.year, hoje.month, 1).weekday()  # seg=0
+    for _ in range(primeiro_weekday):
+        celulas.append("<div class='cal-vazio'></div>")
+    for dia_n in range(1, dias_mes + 1):
+        d = date(hoje.year, hoje.month, dia_n)
+        iso = d.isoformat()
+        item = por_dia.get(iso)
+        qtd = item["quantidade"] if item else None
+        classes = ["cal-dia"]
+        if iso == hoje_iso:
+            classes.append("hoje")
+        if qtd is None:
+            classes.append("sem")
+        elif meta > 0 and qtd >= meta:
+            classes.append("ok")
+        elif meta > 0:
+            classes.append("baixo")
+        else:
+            classes.append("feito")
+        valor = "—" if qtd is None else formato.inteiro(qtd)
+        celulas.append(
+            f"<button type='button' class='{' '.join(classes)}' data-dia='{e(iso)}' data-qtd='{e('' if qtd is None else qtd)}' data-obs='{e(item['observacao'] if item else '')}'>"
+            f"<span class='cal-num'>{dia_n}</span><strong>{e(valor)}</strong></button>"
+        )
+    historico = []
+    for item in reversed(lancamentos):
+        bateu = meta > 0 and item["quantidade"] >= meta
+        historico.append(
+            [
+                data_br(item["dia"]),
+                formato.inteiro(item["quantidade"]),
+                formato.inteiro(meta) if meta else "—",
+                "Meta batida" if bateu else ("Abaixo" if meta else "Lançado"),
+                item["login"],
+                item["observacao"] or "—",
+            ]
+        )
+    admin = bool(user and user.get("perfil") == "admin")
+    campo_meta = (
+        campo(
+            "Meta diária (caneleiras / pernas)",
+            "meta_dia",
+            est.get("meta_dia"),
+            "Só administrador altera. Ex.: 20 caneleiras por dia.",
+        )
+        if admin
+        else (
+            f"<p class='nota'>Meta diária atual: <strong>{e(formato.inteiro(meta))}</strong> caneleiras. "
+            "Só o administrador altera a meta.</p>"
+        )
+    )
+    return (
+        cabecalho_tela("Meta diária", "Lance o que a fábrica produziu e acompanhe a meta.")
+        + notas(avisos)
+        + nota(
+            "Cada lançamento é por dia (fuso de São Paulo). "
+            "Ao salvar a produção de hoje, o número também atualiza o Painel para o custo por caneleira."
+        )
+        + cards(
+            [
+                ("Produção de hoje", formato.inteiro(qtd_hoje), data_br(hoje_iso), "factory"),
+                ("Meta do dia", formato.inteiro(meta) if meta else "—", "Caneleiras (pernas) por dia.", "target"),
+                (
+                    "Dias que bateram a meta",
+                    f"{formato.inteiro(dias_bateu)}/{formato.inteiro(dias_com_lancamento)}",
+                    "No mês corrente, entre os dias lançados.",
+                    "trophy",
+                ),
+                (
+                    "Total do mês",
+                    formato.inteiro(total_mes),
+                    f"Meta do mês: {formato.inteiro(meta_mes) if meta else '—'} ({formato.inteiro(dias_mes)} dias).",
+                    "chart-column",
+                ),
+            ]
+        )
+        + _barra_meta(qtd_hoje, meta, "Progresso de hoje")
+        + _barra_meta(total_mes, meta_mes, "Progresso do mês")
+        + "<div class='painel-duplo'>"
+        + "<section class='bloco'>"
+        + "<h2>Lançar produção</h2>"
+        + campo_meta
+        + "<label class='campo'><span>Dia</span>"
+        f"<input id='prod-dia' type='date' value='{e(hoje_iso)}' max='{e(hoje_iso)}'></label>"
+        + "<label class='campo'><span>Caneleiras produzidas</span>"
+        f"<input id='prod-qtd' inputmode='numeric' value='{e(qtd_hoje or '')}' placeholder='Ex.: 18'></label>"
+        + "<label class='campo'><span>Observação (opcional)</span>"
+        f"<input id='prod-obs' maxlength='200' value='{e(obs_hoje)}' placeholder='Turno, sobras, atrasos…'></label>"
+        + "<div class='botoes'>"
+        + "<button type='button' class='btn-destaque' id='btn-lancar-prod'>"
+        + "<i data-lucide='save'></i> Salvar lançamento</button>"
+        + "<button type='button' id='btn-apagar-prod' class='btn-suave'>"
+        + "<i data-lucide='trash-2'></i> Apagar este dia</button>"
+        + "</div>"
+        + "<p class='miudo' id='msg-prod'></p>"
+        + "</section>"
+        + "<section class='bloco'>"
+        + "<h2>Calendário do mês</h2>"
+        + "<p class='miudo'>Verde = meta batida · Rosa = abaixo · Cinza = sem lançamento. Toque no dia para editar.</p>"
+        + "<div class='cal-semana'><span>Seg</span><span>Ter</span><span>Qua</span><span>Qui</span><span>Sex</span><span>Sáb</span><span>Dom</span></div>"
+        + f"<div class='cal-grade'>{''.join(celulas)}</div>"
+        + "</section></div>"
+        + "<h2>Histórico do mês</h2>"
+        + (
+            tabela(
+                ["Dia", "Produzido", "Meta", "Situação", "Quem lançou", "Observação"],
+                historico,
+                ["left", "right", "right", "left", "left", "left"],
+            )
+            if historico
+            else "<p class='nota'>Ainda não há lançamentos neste mês.</p>"
+        )
+    )
+
+
+def pagina_usuarios(est, avisos, user=None) -> str:
+    if not user or user.get("perfil") != "admin":
+        return (
+            cabecalho_tela("Usuários", "Acesso restrito.")
+            + "<p class='aviso'>Só o administrador vê e altera permissões.</p>"
+        )
+    usuarios = persistencia.listar_usuarios()
+    linhas = []
+    for item in usuarios:
+        criado = datetime.fromtimestamp(item["criado_em"], tz=timezone.utc).astimezone(FUSO)
+        sel_admin = " selected" if item["perfil"] == "admin" else ""
+        sel_op = " selected" if item["perfil"] == "operador" else ""
+        ativo_chk = " checked" if item["ativo"] else ""
+        proprio = item["login"] == user.get("login")
+        linhas.append(
+            [
+                item["nome"],
+                item["login"],
+                (
+                    f"<select class='sel-perfil' data-login='{e(item['login'])}'>"
+                    f"<option value='admin'{sel_admin}>Admin</option>"
+                    f"<option value='operador'{sel_op}>Operador</option>"
+                    f"</select>",
+                ),
+                (
+                    f"<label class='chk'><input type='checkbox' class='chk-ativo' data-login='{e(item['login'])}'{ativo_chk}"
+                    f"{' disabled' if proprio else ''}> Ativo</label>",
+                ),
+                criado.strftime("%d/%m/%Y %H:%M"),
+            ]
+        )
+    return (
+        cabecalho_tela("Usuários e permissões", "Quem entra e o que cada um pode alterar.")
+        + notas(avisos)
+        + nota(
+            "Admin altera taxas, custos fixos, meta e permissões. "
+            "Operador lança produção, estoque e números do dia, sem mudar taxas nem usuários."
+        )
+        + cards(
+            [
+                ("Total de contas", formato.inteiro(len(usuarios)), "Inclui ativas e desativadas.", "users"),
+                (
+                    "Administradores ativos",
+                    formato.inteiro(sum(1 for u in usuarios if u["perfil"] == "admin" and u["ativo"])),
+                    "Precisa restar pelo menos um.",
+                    "shield",
+                ),
+                (
+                    "Operadores ativos",
+                    formato.inteiro(sum(1 for u in usuarios if u["perfil"] == "operador" and u["ativo"])),
+                    "Lançam o dia a dia da fábrica.",
+                    "hard-hat",
+                ),
+            ]
+        )
+        + "<div class='painel-duplo'>"
+        + "<section class='bloco'>"
+        + "<h2>Contas cadastradas</h2>"
+        + (
+            tabela(
+                ["Nome", "Login", "Permissão", "Status", "Criado em"],
+                linhas,
+                ["left", "left", "left", "left", "left"],
+            )
+            if linhas
+            else "<p class='nota'>Nenhum usuário ainda.</p>"
+        )
+        + "<p class='miudo' id='msg-user-lista'></p>"
+        + "</section>"
+        + "<section class='bloco'>"
+        + "<h2>Nova conta</h2>"
+        + "<label class='campo'><span>Nome</span><input id='novo-nome' autocomplete='name'></label>"
+        + "<label class='campo'><span>Login</span><input id='novo-login' autocomplete='username'></label>"
+        + "<label class='campo'><span>Senha</span><input id='novo-senha' type='password' autocomplete='new-password'></label>"
+        + "<label class='campo'><span>Permissão</span>"
+        + "<select id='novo-perfil'><option value='operador'>Operador</option>"
+        + "<option value='admin'>Admin</option></select></label>"
+        + "<div class='botoes'><button type='button' class='btn-destaque' id='btn-novo-user'>"
+        + "<i data-lucide='user-plus'></i> Criar usuário</button></div>"
+        + "<p class='miudo' id='msg-op'></p>"
         + "</section></div>"
     )
 
@@ -684,34 +940,49 @@ def cabecalho_tela(titulo: str, sub: str = "") -> str:
 
 PAGINA_DE = {
     "Gestão": pagina_gestao,
+    "Meta diária": pagina_meta,
     "Custos fixos": pagina_custos,
     "Mercado Livre": pagina_ml,
     "Shopee": pagina_shopee,
     "Painel": pagina_painel,
     "Estoque": pagina_estoque,
+    "Usuários": pagina_usuarios,
 }
 
 
 ICONES_MENU = {
     "Gestão": "gauge",
+    "Meta diária": "target",
     "Custos fixos": "wallet",
     "Mercado Livre": "store",
     "Shopee": "shopping-bag",
     "Painel": "layout-dashboard",
     "Estoque": "package",
+    "Usuários": "users",
 }
 
 
-def miolo(est, avisos) -> str:
+def _conteudo_pagina(est, avisos, user=None) -> str:
+    pagina = est.get("pagina") or "Gestão"
+    if pagina == "Usuários":
+        return pagina_usuarios(est, avisos, user)
+    if pagina == "Meta diária":
+        return pagina_meta(est, avisos, user)
+    return PAGINA_DE[pagina](est, avisos)
+
+
+def miolo(est, avisos, user=None) -> str:
     links = []
     for nome in modelo.PAGINAS:
+        if nome == "Usuários" and (not user or user.get("perfil") != "admin"):
+            continue
         atual = " class='atual'" if nome == est["pagina"] else ""
         icone = ICONES_MENU.get(nome, "circle")
         links.append(
             f"<button type='button' data-acao='pagina' data-extra='{e(nome)}'{atual}>"
             f"<i data-lucide='{e(icone)}'></i><span>{e(nome)}</span></button>"
         )
-    conteudo = PAGINA_DE[est["pagina"]](est, avisos)
+    conteudo = _conteudo_pagina(est, avisos, user)
     return (
         "<div class='casca entra'>"
         "<div class='coluna'>"
@@ -741,33 +1012,67 @@ def miolo(est, avisos) -> str:
 ESTILO = """
 :root {
   color-scheme: light;
-  --tinta:#111111; --linha:#E6E6E6; --fundo:#FFFFFF; --marca:#C8102E;
+  --tinta:#111111; --linha:#E6E6E6; --fundo:#FAFAFA; --marca:#C8102E;
   --marca-escura:#8E0B20; --marca-clara:#FDECEA; --secundario:#6B6B6B; --sidebar:#111111;
+  --ok:#1F7A4C; --ok-clara:#E8F6EE;
 }
 * { box-sizing: border-box; }
-@keyframes entra { from { opacity:0; transform:translateY(8px); } to { opacity:1; transform:none; } }
-@keyframes sobe { from { opacity:0; transform:translateY(16px) scale(.98); } to { opacity:1; transform:none; } }
+@keyframes entra { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
+@keyframes sobe { from { opacity:0; transform:translateY(18px) scale(.97); } to { opacity:1; transform:none; } }
+@keyframes pulso-marca {
+  0%, 100% { box-shadow: 0 0 0 0 rgba(200,16,46,.35); }
+  50% { box-shadow: 0 0 0 8px rgba(200,16,46,0); }
+}
+@keyframes preenche { from { width:0; } to { width:var(--meta, 0%); } }
+@keyframes desliza {
+  from { opacity:0; transform:translateX(-8px); }
+  to { opacity:1; transform:none; }
+}
+@keyframes brilho {
+  0% { background-position: 0% 50%; }
+  100% { background-position: 100% 50%; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: .01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: .01ms !important;
+  }
+}
 body {
   margin:0; background:
-    radial-gradient(1200px 500px at 10% -10%, rgba(200,16,46,.08), transparent 55%),
-    radial-gradient(900px 400px at 100% 0%, rgba(17,17,17,.06), transparent 50%),
-    var(--fundo);
+    radial-gradient(1200px 500px at 10% -10%, rgba(200,16,46,.10), transparent 55%),
+    radial-gradient(900px 400px at 100% 0%, rgba(17,17,17,.07), transparent 50%),
+    linear-gradient(180deg, #fff 0%, var(--fundo) 40%, #fff 100%);
   color:var(--tinta); font:16px/1.45 "Segoe UI", system-ui, sans-serif;
 }
-.entra { animation: entra .22s ease; }
+.entra { animation: entra .28s ease both; }
 .faixa {
   display:flex; justify-content:space-between; align-items:center; gap:16px;
   padding:14px 22px; background:#111; color:#fff; border-bottom:3px solid var(--marca);
+  position:relative; overflow:hidden;
+}
+.faixa::after {
+  content:""; position:absolute; left:0; right:0; bottom:0; height:3px;
+  background:linear-gradient(90deg, var(--marca-escura), var(--marca), #ff5a6e, var(--marca));
+  background-size:200% 100%; animation: brilho 4s linear infinite;
 }
 .faixa-marca { display:flex; align-items:center; gap:14px; min-width:0; }
-.faixa img { height:52px; width:auto; display:block; border-radius:8px; background:#000; }
+.faixa img {
+  height:52px; width:auto; display:block; border-radius:8px; background:#000;
+  animation: pulso-marca 2.8s ease-in-out infinite;
+}
 .faixa strong { display:block; color:#fff; letter-spacing:.04em; }
 .faixa span, .faixa .lado { color:#cfcfcf; font-size:.92rem; }
 .casca { display:grid; grid-template-columns: 272px minmax(0, 1fr); align-items:start; min-width:0; }
 .coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:var(--sidebar); color:#fff; }
 nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 14px 12px; }
 .marca-bloco { padding:0 6px 12px; border-bottom:1px solid #2a2a2a; margin-bottom:8px; }
-.logo-nav { width:100%; max-height:160px; object-fit:contain; object-position:center top; background:#000; border-radius:10px; display:block; margin-bottom:10px; }
+.logo-nav {
+  width:100%; max-height:160px; object-fit:contain; object-position:center top; background:#000;
+  border-radius:10px; display:block; margin-bottom:10px; transition: transform .25s ease;
+}
+.logo-nav:hover { transform: scale(1.02); }
 .marca { margin:0; font-weight:700; letter-spacing:.06em; color:#fff; }
 .nav-sub, .rodape-user { color:#9a9a9a !important; }
 nav button, .arquivo, .botoes > button {
@@ -775,7 +1080,16 @@ nav button, .arquivo, .botoes > button {
   border:1px solid #2a2a2a; border-radius:11px; padding:11px 12px; min-height:44px; text-align:left; cursor:pointer;
   transition: transform .18s ease, box-shadow .18s ease, background .18s ease, border-color .18s ease;
 }
-nav button svg, .arquivo svg, .botoes > button svg, .topo svg { width:18px; height:18px; flex:0 0 auto; }
+nav button { animation: desliza .35s ease both; }
+nav button:nth-child(2) { animation-delay:.02s; }
+nav button:nth-child(3) { animation-delay:.04s; }
+nav button:nth-child(4) { animation-delay:.06s; }
+nav button:nth-child(5) { animation-delay:.08s; }
+nav button:nth-child(6) { animation-delay:.10s; }
+nav button:nth-child(7) { animation-delay:.12s; }
+nav button:nth-child(8) { animation-delay:.14s; }
+nav button:nth-child(9) { animation-delay:.16s; }
+nav button svg, .arquivo svg, .botoes > button svg, .topo svg, .kpi .topo svg { width:18px; height:18px; flex:0 0 auto; }
 nav button:hover, .arquivo:hover, .botoes > button:hover {
   transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0,0,0,.28); border-color:var(--marca);
 }
@@ -796,7 +1110,7 @@ h1 { margin:0 0 12px; font-size:1.7rem; letter-spacing:-.02em; }
 h2 { margin:22px 0 10px; font-size:1.15rem; }
 .nota, .aviso {
   background:#fff; border:1px solid var(--linha); border-radius:12px; padding:12px 14px;
-  box-shadow: 0 8px 24px rgba(17,17,17,.04);
+  box-shadow: 0 8px 24px rgba(17,17,17,.04); animation: entra .3s ease both;
 }
 .aviso { background:var(--marca-clara); border-color:var(--marca); margin-bottom:12px; }
 .campo { display:flex; flex-direction:column; gap:4px; margin:12px 0; max-width:420px; }
@@ -812,9 +1126,14 @@ small, .miudo { color:var(--secundario); font-size:.85rem; }
 .grade { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:12px; margin-top:14px; }
 .card {
   background:#fff; border:1px solid var(--linha); border-radius:12px; padding:14px;
-  box-shadow: 0 10px 24px rgba(17,17,17,.05); transition: transform .18s ease, box-shadow .18s ease;
+  box-shadow: 0 10px 24px rgba(17,17,17,.05); transition: transform .2s ease, box-shadow .2s ease;
+  animation: sobe .35s ease both;
 }
-.kpi:hover { transform: translateY(-2px); box-shadow: 0 14px 28px rgba(17,17,17,.08); }
+.grade .card:nth-child(1) { animation-delay:.02s; }
+.grade .card:nth-child(2) { animation-delay:.06s; }
+.grade .card:nth-child(3) { animation-delay:.10s; }
+.grade .card:nth-child(4) { animation-delay:.14s; }
+.kpi:hover { transform: translateY(-3px); box-shadow: 0 16px 30px rgba(17,17,17,.10); }
 .kpi .topo { display:flex; align-items:center; gap:8px; color:var(--marca); font-weight:600; font-size:.92rem; margin-bottom:6px; }
 .card h3 { margin:0 0 6px; font-size:.95rem; }
 .card strong { display:block; font-size:1.45rem; line-height:1.15; color:#111; }
@@ -847,10 +1166,12 @@ tr.gargalo { background:var(--marca-clara); }
   position:absolute; left:12px; top:50%; transform:translateY(-50%); width:18px; height:18px; color:var(--marca);
 }
 .login-card .campo-ico input { padding-left:40px; }
-.btn-entrar {
+.btn-entrar, .btn-destaque {
   width:100%; margin-top:8px; background:var(--marca) !important; color:#fff !important;
   border-color:var(--marca-escura) !important; justify-content:center; font-weight:700;
 }
+.btn-destaque { width:auto !important; margin-top:0; }
+.btn-suave { background:#fff !important; }
 .login-card .msg { color:var(--marca); min-height:1.2em; margin:8px 0 0; font-size:.92rem; }
 .login-card .rodape { text-align:center; margin-top:16px; color:var(--secundario); font-size:.85rem; }
 
@@ -862,12 +1183,55 @@ tr.gargalo { background:var(--marca-clara); }
   font-weight:700; width:auto !important; justify-content:center;
 }
 .painel-duplo { display:grid; grid-template-columns:1.1fr .9fr; gap:14px; margin-top:16px; }
-.bloco { background:#fff; border:1px solid var(--linha); border-radius:12px; padding:14px; box-shadow:0 10px 24px rgba(17,17,17,.05); }
+.bloco {
+  background:#fff; border:1px solid var(--linha); border-radius:12px; padding:14px;
+  box-shadow:0 10px 24px rgba(17,17,17,.05); animation: entra .32s ease both;
+}
 .lista-alerta { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
 .lista-alerta li { display:flex; gap:8px; align-items:flex-start; background:var(--marca-clara); border:1px solid var(--marca); border-radius:10px; padding:10px 12px; }
 .ok-linha { display:flex; gap:8px; align-items:center; color:#111; }
 .atalhos { display:grid; gap:8px; }
 .atalhos button { width:100%; justify-content:flex-start; }
+
+.meta-card {
+  margin:14px 0; padding:14px; border-radius:12px; border:1px solid var(--linha); background:#fff;
+  box-shadow:0 10px 24px rgba(17,17,17,.05); animation: sobe .35s ease both;
+}
+.meta-card.bateu { border-color:var(--ok); background:var(--ok-clara); }
+.meta-card.quase { border-color:#D4A017; background:#FFF8E7; }
+.meta-topo { display:flex; justify-content:space-between; gap:10px; align-items:baseline; flex-wrap:wrap; margin-bottom:10px; }
+.meta-topo span { font-weight:600; }
+.meta-trilha { height:12px; border-radius:999px; background:#EFEFEF; overflow:hidden; }
+.meta-preenche {
+  display:block; height:100%; width:var(--meta, 0%); border-radius:999px;
+  background:linear-gradient(90deg, var(--marca-escura), var(--marca));
+  animation: preenche .7s ease both;
+}
+.meta-card.bateu .meta-preenche { background:linear-gradient(90deg, #145C38, var(--ok)); }
+
+.cal-semana {
+  display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:6px; margin:8px 0;
+  color:var(--secundario); font-size:.78rem; text-align:center; font-weight:600;
+}
+.cal-grade { display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:6px; }
+.cal-vazio { min-height:64px; }
+.cal-dia {
+  min-height:64px; border-radius:10px; border:1px solid var(--linha); background:#fff;
+  display:flex; flex-direction:column; align-items:flex-start; justify-content:space-between;
+  padding:8px; cursor:pointer; transition: transform .15s ease, border-color .15s ease, box-shadow .15s ease;
+  width:100%; text-align:left; color:var(--tinta);
+}
+.cal-dia:hover { transform: translateY(-2px); border-color:var(--marca); box-shadow:0 8px 16px rgba(17,17,17,.08); }
+.cal-dia .cal-num { font-size:.78rem; color:var(--secundario); }
+.cal-dia strong { font-size:.95rem; }
+.cal-dia.hoje { outline:2px solid var(--marca); outline-offset:1px; }
+.cal-dia.ok { background:var(--ok-clara); border-color:var(--ok); }
+.cal-dia.baixo { background:var(--marca-clara); border-color:var(--marca); }
+.cal-dia.sem { opacity:.72; }
+.cal-dia.feito { background:#F4F4F4; }
+.chk { display:inline-flex; align-items:center; gap:8px; min-height:44px; }
+.chk input { width:auto; }
+.sel-perfil { min-width:8rem; }
 
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
@@ -878,21 +1242,26 @@ tr.gargalo { background:var(--marca-clara); }
   nav {
     position:sticky; top:0; z-index:2; flex-direction:row; width:100%; max-width:100%; min-width:0;
     overflow-x:auto; gap:8px; padding:8px; background:#111; border-bottom:1px solid #2a2a2a;
+    -webkit-overflow-scrolling:touch; scrollbar-width:thin;
   }
   .marca-bloco, .rodape-user, nav .sair span { display:none; }
-  nav button { flex:0 0 auto; white-space:nowrap; width:auto; }
+  nav button { flex:0 0 auto; white-space:nowrap; width:auto; animation:none; }
   nav button.sair { margin-top:0; }
   main, .rolagem { min-width:0; max-width:100%; }
-  main { padding:16px; }
+  main { padding:14px; }
   .resumo { order:2; background:#111; border-top:1px solid #2a2a2a; padding:16px; }
   .dupla, .grade { grid-template-columns:1fr; }
   .campo { max-width:none; }
   input, select, button, .arquivo { font-size:16px; }
   table { min-width:36rem; }
-  td input { min-width:7.5rem; }
+  td input, td select { min-width:7.5rem; }
   .pista { display:block; }
-  h1 { font-size:1.45rem; scroll-margin-top:64px; }
+  h1 { font-size:1.35rem; scroll-margin-top:64px; }
   .painel-duplo { grid-template-columns:1fr; }
+  .cal-dia { min-height:56px; padding:6px; }
+  .cal-dia strong { font-size:.8rem; }
+  .meta-topo { flex-direction:column; align-items:flex-start; }
+  .btn-destaque, .btn-pdf { width:100% !important; }
 }
 """
 
@@ -1071,38 +1440,12 @@ function ligar() {
   });
   if (quem && quem.perfil !== "admin") {
     document.querySelectorAll(
-      'input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], input[data-c="dias_mes"], select[data-acao="faixa_shopee"]'
+      'input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], input[data-c="dias_mes"], input[data-c="meta_dia"], select[data-acao="faixa_shopee"]'
     ).forEach((el) => { el.disabled = true; });
     document.querySelectorAll('input[data-c^="custos."]').forEach((el) => { el.disabled = true; });
-  } else if (quem && quem.perfil === "admin") {
-    const resumo = document.querySelector("aside.resumo");
-    if (resumo && !document.getElementById("box-usuarios")) {
-      const box = document.createElement("div");
-      box.id = "box-usuarios";
-      box.innerHTML = `<h2>Usuários</h2>
-        <p class="miudo">Operador lança números; só admin muda taxas e custos fixos.</p>
-        <label class="campo"><span>Nome</span><input id="novo-nome"></label>
-        <label class="campo"><span>Login</span><input id="novo-login"></label>
-        <label class="campo"><span>Senha</span><input id="novo-senha" type="password"></label>
-        <button type="button" id="btn-novo-op"><i data-lucide="user-plus"></i> Adicionar operador</button>
-        <p class="miudo" id="msg-op"></p>`;
-      resumo.appendChild(box);
-      icones();
-      document.getElementById("btn-novo-op").addEventListener("click", async () => {
-        const msg = document.getElementById("msg-op");
-        const nome = (document.getElementById("novo-nome").value || "").trim();
-        const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
-        const senha = document.getElementById("novo-senha").value || "";
-        const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil: "operador" });
-        msg.textContent = ok ? "Operador criado no servidor." : ((pacote && pacote.erro) || "Não criou.");
-        if (ok) {
-          document.getElementById("novo-nome").value = "";
-          document.getElementById("novo-login").value = "";
-          document.getElementById("novo-senha").value = "";
-        }
-      });
-    }
   }
+  ligarMeta();
+  ligarUsuarios();
   document.querySelectorAll("[data-acao]").forEach((el) => {
     const evento = el.tagName === "SELECT" ? "change" : "click";
     el.addEventListener(evento, () => {
@@ -1143,6 +1486,86 @@ function ligar() {
 function falha() {
   const aviso = document.getElementById("falha");
   if (aviso) aviso.hidden = false;
+}
+async function refrescarPagina(nome) {
+  await enviar("pagina", nome || "", null, false).catch(falha);
+}
+function ligarMeta() {
+  const btn = document.getElementById("btn-lancar-prod");
+  if (!btn) return;
+  const msg = document.getElementById("msg-prod");
+  const diaEl = document.getElementById("prod-dia");
+  const qtdEl = document.getElementById("prod-qtd");
+  const obsEl = document.getElementById("prod-obs");
+  document.querySelectorAll(".cal-dia").forEach((el) => {
+    el.addEventListener("click", () => {
+      if (diaEl) diaEl.value = el.dataset.dia || "";
+      if (qtdEl) qtdEl.value = el.dataset.qtd || "";
+      if (obsEl) obsEl.value = el.dataset.obs || "";
+      qtdEl && qtdEl.focus();
+    });
+  });
+  btn.addEventListener("click", async () => {
+    const dia = (diaEl && diaEl.value) || "";
+    const quantidade = Number((qtdEl && qtdEl.value) || 0);
+    const observacao = (obsEl && obsEl.value) || "";
+    const metaInput = document.querySelector('input[data-c="meta_dia"]');
+    const corpo = { dia, quantidade, observacao };
+    if (metaInput && !metaInput.disabled) corpo.meta_dia = Number(metaInput.value || 0);
+    const { ok, pacote } = await api("/producao/lancar", corpo);
+    if (!ok) {
+      msg.textContent = (pacote && pacote.erro) || "Não consegui salvar o lançamento.";
+      return;
+    }
+    msg.textContent = "Lançamento salvo.";
+    await refrescarPagina("Meta diária");
+  });
+  const apagar = document.getElementById("btn-apagar-prod");
+  if (apagar) apagar.addEventListener("click", async () => {
+    const dia = (diaEl && diaEl.value) || "";
+    if (!dia) { msg.textContent = "Escolha o dia."; return; }
+    if (!window.confirm("Apagar o lançamento deste dia?")) return;
+    const { ok, pacote } = await api("/producao/apagar", { dia });
+    if (!ok) {
+      msg.textContent = (pacote && pacote.erro) || "Não apaguei.";
+      return;
+    }
+    msg.textContent = "Dia apagado.";
+    await refrescarPagina("Meta diária");
+  });
+}
+function ligarUsuarios() {
+  const criar = document.getElementById("btn-novo-user");
+  if (criar) criar.addEventListener("click", async () => {
+    const msg = document.getElementById("msg-op");
+    const nome = (document.getElementById("novo-nome").value || "").trim();
+    const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
+    const senha = document.getElementById("novo-senha").value || "";
+    const perfil = document.getElementById("novo-perfil").value || "operador";
+    const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil });
+    msg.textContent = ok ? "Usuário criado." : ((pacote && pacote.erro) || "Não criou.");
+    if (ok) await refrescarPagina("Usuários");
+  });
+  const msgLista = document.getElementById("msg-user-lista");
+  document.querySelectorAll(".sel-perfil").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const { ok, pacote } = await api("/auth/usuarios/atualizar", {
+        login: el.dataset.login, perfil: el.value
+      });
+      if (msgLista) msgLista.textContent = ok ? "Permissão atualizada." : ((pacote && pacote.erro) || "Não atualizou.");
+      if (ok) await refrescarPagina("Usuários");
+      else await refrescarPagina("Usuários");
+    });
+  });
+  document.querySelectorAll(".chk-ativo").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const { ok, pacote } = await api("/auth/usuarios/atualizar", {
+        login: el.dataset.login, ativo: el.checked ? 1 : 0
+      });
+      if (msgLista) msgLista.textContent = ok ? "Status atualizado." : ((pacote && pacote.erro) || "Não atualizou.");
+      await refrescarPagina("Usuários");
+    });
+  });
 }
 document.addEventListener("DOMContentLoaded", async () => {
   icones();
@@ -1299,17 +1722,111 @@ async def auth_usuarios(request: Request):
     bruto, erro = await _ler_json(request)
     if erro:
         return erro
-    msg = persistencia.criar_operador(bruto.get("login"), bruto.get("nome"), bruto.get("senha"))
+    perfil = str(bruto.get("perfil") or "operador").strip().casefold()
+    msg = persistencia.criar_usuario(bruto.get("login"), bruto.get("nome"), bruto.get("senha"), perfil)
     if msg:
         return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+async def auth_usuarios_atualizar(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if user["perfil"] != "admin":
+        return JSONResponse({"erro": "Só o administrador altera permissões."}, status_code=403)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    ativo = bruto.get("ativo")
+    if ativo is not None:
+        try:
+            ativo = 1 if int(ativo) else 0
+        except (TypeError, ValueError):
+            return JSONResponse({"erro": "Status inválido."}, status_code=400)
+    msg = persistencia.atualizar_usuario(
+        bruto.get("login"),
+        perfil=bruto.get("perfil"),
+        ativo=ativo,
+        nome=bruto.get("nome"),
+        quem=user.get("login"),
+    )
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+async def producao_lancar(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    dia = str(bruto.get("dia") or hoje_local().isoformat())
+    msg = persistencia.lancar_producao(
+        dia,
+        bruto.get("quantidade"),
+        bruto.get("observacao") or "",
+        user.get("login") or "",
+    )
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    est = persistencia.ler_estado()
+    if user["perfil"] == "admin" and bruto.get("meta_dia") is not None:
+        try:
+            est["meta_dia"] = max(0, min(100000, int(round(float(bruto.get("meta_dia"))))))
+        except (TypeError, ValueError):
+            pass
+    # Se for hoje, espelha no Painel para custo/estoque.
+    if dia == hoje_local().isoformat():
+        try:
+            est["producao_dia"] = max(0, min(100000, int(bruto.get("quantidade") or 0)))
+        except (TypeError, ValueError):
+            pass
+    est["pagina"] = "Meta diária"
+    persistencia.salvar_estado(est)
+    return JSONResponse({"ok": True})
+
+
+async def producao_apagar(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    dia = str(bruto.get("dia") or "")
+    msg = persistencia.apagar_producao(dia)
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    if dia == hoje_local().isoformat():
+        est = persistencia.ler_estado()
+        est["producao_dia"] = 0
+        est["pagina"] = "Meta diária"
+        persistencia.salvar_estado(est)
     return JSONResponse({"ok": True})
 
 
 def _aplicar_papel(est: dict, user: dict, atual: dict) -> dict:
     if user["perfil"] == "admin":
         return est
-    # Operador não altera taxas nem custos fixos.
-    for chave in ("comissao_ml", "comissao_shopee", "taxa_fixa_shopee", "faixa_shopee", "dias_mes", "custos"):
+    # Operador não altera taxas, custos fixos nem a meta.
+    for chave in (
+        "comissao_ml",
+        "comissao_shopee",
+        "taxa_fixa_shopee",
+        "faixa_shopee",
+        "dias_mes",
+        "custos",
+        "meta_dia",
+    ):
         est[chave] = atual[chave]
     return est
 
@@ -1335,10 +1852,12 @@ async def calcular(request: Request):
         avisos = modelo.aplicar(est, str(bruto.get("acao") or "salvar"), bruto.get("extra"))
         est = modelo.normalizar(est)
         est = _aplicar_papel(est, user, atual if user["perfil"] != "admin" else est)
+        if est.get("pagina") == "Usuários" and user.get("perfil") != "admin":
+            est["pagina"] = "Gestão"
         persistencia.salvar_estado(est)
     except Exception:
         return PlainTextResponse("Não consegui concluir esta conta.", status_code=400)
-    return JSONResponse({"html": miolo(est, avisos), "estado": est, "usuario": user})
+    return JSONResponse({"html": miolo(est, avisos, user), "estado": est, "usuario": user})
 
 
 
@@ -1387,6 +1906,9 @@ app = Starlette(
         Route("/auth/login", auth_login, methods=["POST"]),
         Route("/auth/logout", auth_logout, methods=["POST"]),
         Route("/auth/usuarios", auth_usuarios, methods=["POST"]),
+        Route("/auth/usuarios/atualizar", auth_usuarios_atualizar, methods=["POST"]),
+        Route("/producao/lancar", producao_lancar, methods=["POST"]),
+        Route("/producao/apagar", producao_apagar, methods=["POST"]),
         Route("/saude", saude),
         Mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets"),
     ]

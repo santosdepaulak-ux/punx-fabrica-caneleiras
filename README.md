@@ -47,13 +47,20 @@ streamlit run painel_local.py --server.address 0.0.0.0 --server.port 8501
 
 O painel atualiza sozinho cerca de 5 segundos depois que outra pessoa salva, desde que você não esteja no meio de uma edição. Se estiver editando, clique em **Salvar** ou em **Descartar alterações**.
 
+## Abas do site (`web/`)
+
+- **Gestão** — resumo do dia, alertas e atalhos.
+- **Meta diária** — lance quantas caneleiras saíram em cada dia, veja o calendário do mês e se a meta foi batida.
+- **Custos fixos / Mercado Livre / Shopee / Painel / Estoque** — custos, preços e materiais.
+- **Usuários** (só admin) — lista todas as contas e define permissão **admin** ou **operador**.
+
 ## O que cada pessoa pode fazer
 
-**Administrador** vê tudo: custos fixos, taxas do Mercado Livre e da Shopee, usuários e configurações.
+**Administrador** vê tudo: custos fixos, taxas do Mercado Livre e da Shopee, meta diária, usuários e permissões.
 
-**Operador** vê os painéis e lança produção, estoque e vendas. Não muda taxa, custo fixo, usuários nem configurações.
+**Operador** lança produção do dia, estoque e números do Painel. Não muda taxa, custo fixo, meta nem usuários.
 
-Para criar o operador: entre como admin, abra **Gerenciar usuários**, informe nome, login, senha (no mínimo 4 caracteres) e o perfil operador.
+Para criar alguém: entre como admin, abra a aba **Usuários**, informe nome, login, senha (mínimo 6 caracteres) e a permissão.
 
 ## Números de exemplo
 
