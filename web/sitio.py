@@ -765,6 +765,98 @@ def _resumo_semana(hoje: date, meta: int) -> dict:
     return {"total": total, "dias": dias, "bateu": bateu, "media": (total / dias) if dias else 0}
 
 
+def _semana_calendario(hoje: date, meta: int) -> dict:
+    """Semana ISO (seg→dom): meta semanal, ritmo até hoje e ranking dos dias."""
+    mapa = {item["dia"]: int(item["quantidade"]) for item in persistencia.listar_producao(21)}
+    inicio = hoje - timedelta(days=hoje.weekday())
+    nomes = ("Seg", "Ter", "Qua", "Qui", "Sex", "Sáb", "Dom")
+    ranking = []
+    total = 0
+    for i, nome in enumerate(nomes):
+        d = inicio + timedelta(days=i)
+        qtd = mapa.get(d.isoformat())
+        if qtd is not None:
+            total += qtd
+        pct = None if (qtd is None or meta <= 0) else int(round(100 * qtd / meta))
+        ranking.append(
+            {
+                "nome": nome,
+                "dia": d.isoformat(),
+                "qtd": qtd,
+                "pct": pct,
+                "hoje": d == hoje,
+                "futuro": d > hoje,
+            }
+        )
+    ranking_ordenado = sorted(
+        [r for r in ranking if r["qtd"] is not None],
+        key=lambda r: (-int(r["qtd"]), r["dia"]),
+    )
+    dias_ate_hoje = hoje.weekday() + 1
+    meta_semana = meta * 7
+    esperado = meta * dias_ate_hoje if meta > 0 else 0
+    if meta <= 0:
+        ritmo, texto = "sem_meta", "Defina a meta diária para ver o ritmo da semana."
+    elif total >= esperado and total > 0:
+        if total > esperado:
+            ritmo, texto = "adiantado", f"Adiantado · +{formato.inteiro(total - esperado)} acima do ritmo"
+        else:
+            ritmo, texto = "no_ritmo", "No ritmo da meta semanal"
+    elif esperado and total >= esperado * 0.85:
+        ritmo, texto = "risco", f"Em risco · faltam {formato.inteiro(esperado - total)} até hoje"
+    else:
+        falta = max(0, esperado - total)
+        ritmo, texto = "atrasado", f"Atrasado · faltam {formato.inteiro(falta)} até hoje"
+    return {
+        "inicio": inicio,
+        "total": total,
+        "meta_semana": meta_semana,
+        "esperado": esperado,
+        "ritmo": ritmo,
+        "texto_ritmo": texto,
+        "ranking": ranking,
+        "ranking_ordenado": ranking_ordenado,
+    }
+
+
+def _chip_ritmo(ritmo: str, texto: str) -> str:
+    return f"<span class='chip-ritmo {e(ritmo)}'><i data-lucide='activity'></i> {e(texto)}</span>"
+
+
+def _ranking_semana(itens: list[dict], meta: int) -> str:
+    if not itens:
+        return _estado_vazio(
+            "medal",
+            "Sem ranking nesta semana",
+            "Lance a produção nos próximos dias para ver quem lidera a semana.",
+        )
+    linhas = []
+    for pos, item in enumerate(itens, start=1):
+        qtd = item["qtd"] or 0
+        classe = "lider" if pos == 1 else ""
+        if item.get("hoje"):
+            classe = (classe + " hoje").strip()
+        situacao = "—"
+        if meta > 0 and qtd is not None:
+            situacao = "Meta batida" if qtd >= meta else "Abaixo"
+        linhas.append(
+            "<li class='rank-item {cls}'>"
+            "<span class='rank-pos'>{pos}º</span>"
+            "<span class='rank-dia'>{nome}<small>{data}</small></span>"
+            "<strong>{qtd}</strong>"
+            "<span class='rank-sit'>{sit}</span>"
+            "</li>".format(
+                cls=e(classe),
+                pos=pos,
+                nome=e(item["nome"]),
+                data=e(data_br(item["dia"])),
+                qtd=e(formato.inteiro(qtd)),
+                sit=e(situacao),
+            )
+        )
+    return "<ol class='ranking'>" + "".join(linhas) + "</ol>"
+
+
 def pagina_meta(est, avisos, user=None) -> str:
     hoje = hoje_local()
     ano_mes = hoje.strftime("%Y-%m")
@@ -795,6 +887,7 @@ def pagina_meta(est, avisos, user=None) -> str:
             vs_ontem = f"Igual a ontem ({formato.inteiro(qtd_ontem)})"
     sequencia = _sequencia_meta(meta, hoje)
     semana = _resumo_semana(hoje, meta)
+    semana_cal = _semana_calendario(hoje, meta)
     dias_mes = calendar.monthrange(hoje.year, hoje.month)[1]
     meta_mes = meta * dias_mes
     total_mes = sum(item["quantidade"] for item in lancamentos)
@@ -932,9 +1025,28 @@ def pagina_meta(est, avisos, user=None) -> str:
             else _estado_vazio(
                 "clipboard-list",
                 "Nenhum lançamento neste mês",
-                "Informe a produção de hoje no formulário ao lado e salve.",
+                "Informe a produção de hoje no formulário acima e salve.",
+                "<button type='button' class='btn-destaque' onclick=\"document.getElementById('prod-qtd')?.focus()\">"
+                "<i data-lucide='factory'></i> Lançar agora</button>",
             )
         )
+        + "<div class='painel-duplo'>"
+        + "<section class='bloco'>"
+        + "<h2>Meta da semana</h2>"
+        + _chip_ritmo(semana_cal["ritmo"], semana_cal["texto_ritmo"])
+        + _barra_meta(semana_cal["total"], semana_cal["meta_semana"], "Progresso seg → dom")
+        + (
+            f"<p class='miudo'>Esperado até hoje: {e(formato.inteiro(semana_cal['esperado']))}. "
+            f"Produzido na semana: {e(formato.inteiro(semana_cal['total']))}.</p>"
+            if meta
+            else "<p class='miudo'>Com a meta diária definida, o ritmo da semana aparece aqui.</p>"
+        )
+        + "</section>"
+        + "<section class='bloco'>"
+        + "<h2>Ranking da semana</h2>"
+        + "<p class='miudo'>Dias com mais caneleiras nesta semana (segunda a domingo).</p>"
+        + _ranking_semana(semana_cal["ranking_ordenado"], meta)
+        + "</section></div>"
         + "<div class='barra-acao' id='barra-acao-meta'>"
         + "<button type='button' class='btn-destaque' id='btn-lancar-prod-fix'>"
         + "<i data-lucide='save'></i> Salvar lançamento</button>"
@@ -1166,7 +1278,11 @@ body {
 .faixa span, .faixa .lado { color:#cfcfcf; font-size:.92rem; }
 .faixa .lado { display:flex; flex-direction:column; align-items:flex-end; gap:6px; text-align:right; }
 .casca { display:grid; grid-template-columns: 272px minmax(0, 1fr); align-items:start; min-width:0; }
-.coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:var(--sidebar); color:#fff; }
+.coluna {
+  position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto;
+  background:linear-gradient(180deg, #0a0a0a 0%, #111 40%, #0d0d0d 100%); color:#fff;
+  border-right:1px solid #1f1f1f;
+}
 nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 14px 12px; }
 .marca-bloco { padding:0 6px 12px; border-bottom:1px solid #2a2a2a; margin-bottom:8px; }
 .logo-nav {
@@ -1195,7 +1311,8 @@ nav button:hover, .arquivo:hover, .botoes > button:hover {
   transform: translateY(-1px); box-shadow: 0 8px 18px rgba(0,0,0,.28); border-color:var(--marca);
 }
 nav button.atual {
-  background:var(--marca); border-color:var(--marca-escura);
+  background:linear-gradient(90deg, var(--marca-escura), var(--marca));
+  border-color:var(--marca-escura);
   box-shadow: inset 3px 0 0 #fff, 0 8px 18px rgba(200,16,46,.28);
 }
 nav button.sair { margin-top:10px; background:#000; }
@@ -1366,6 +1483,37 @@ body.carregando::before {
   background-size:220% 100%; animation: brilho .75s linear infinite;
 }
 .barra-acao { display:none; }
+
+.chip-ritmo {
+  display:inline-flex; align-items:center; gap:8px; margin:4px 0 12px;
+  padding:8px 12px; border-radius:999px; font-weight:600; font-size:.9rem;
+  border:1px solid var(--linha); background:#fff;
+}
+.chip-ritmo svg { width:16px; height:16px; }
+.chip-ritmo.adiantado, .chip-ritmo.no_ritmo { background:var(--ok-clara); border-color:var(--ok); color:#145C38; }
+.chip-ritmo.risco { background:#FFF8E7; border-color:#D4A017; color:#7A5A00; }
+.chip-ritmo.atrasado { background:var(--marca-clara); border-color:var(--marca); color:var(--marca-escura); }
+.chip-ritmo.sem_meta { color:var(--secundario); }
+
+.ranking { list-style:none; margin:0; padding:0; display:grid; gap:8px; }
+.rank-item {
+  display:grid; grid-template-columns:2.2rem 1fr auto auto; gap:10px; align-items:center;
+  padding:10px 12px; border:1px solid var(--linha); border-radius:12px; background:#fff;
+  transition: transform .15s ease, border-color .15s ease;
+}
+.rank-item.lider { border-color:var(--ok); background:var(--ok-clara); }
+.rank-item.hoje { outline:2px solid var(--marca); outline-offset:1px; }
+.rank-pos { font-weight:800; color:var(--marca); }
+.rank-dia { display:flex; flex-direction:column; line-height:1.2; }
+.rank-dia small { color:var(--secundario); font-size:.78rem; }
+.rank-sit { color:var(--secundario); font-size:.85rem; }
+
+.grade.carregando-skel .card strong,
+.grade.carregando-skel .card p {
+  color:transparent !important; border-radius:6px;
+  background:linear-gradient(90deg, #eee 25%, #f7f7f7 50%, #eee 75%);
+  background-size:200% 100%; animation: brilho 1.1s linear infinite;
+}
 
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
@@ -1551,6 +1699,8 @@ async function enviar(acao, extra, estado, forcarServidor) {
   let corpo = estado;
   if (!forcarServidor) corpo = estado || coletar();
   document.body.classList.add("carregando");
+  const grade = document.querySelector("main .grade");
+  if (grade) grade.classList.add("carregando-skel");
   try {
     const resposta = await fetch("/calcular", {
       method: "POST",
