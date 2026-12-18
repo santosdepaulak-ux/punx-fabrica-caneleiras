@@ -50,7 +50,7 @@ O painel atualiza sozinho cerca de 5 segundos depois que outra pessoa salva, des
 ## Abas do site (`web/`)
 
 - **Gestão** — resumo do dia, alertas e atalhos.
-- **Meta diária** — lance quantas caneleiras saíram em cada dia, veja o calendário do mês e se a meta foi batida.
+- **Meta diária** — lance quantas caneleiras saíram em cada dia, compare com ontem, veja sequência no alvo, últimos 7 dias e o calendário do mês.
 - **Custos fixos / Mercado Livre / Shopee / Painel / Estoque** — custos, preços e materiais.
 - **Usuários** (só admin) — lista todas as contas e define permissão **admin** ou **operador**.
 
@@ -60,7 +60,7 @@ O painel atualiza sozinho cerca de 5 segundos depois que outra pessoa salva, des
 
 **Operador** lança produção do dia, estoque e números do Painel. Não muda taxa, custo fixo, meta nem usuários.
 
-Para criar alguém: entre como admin, abra a aba **Usuários**, informe nome, login, senha (mínimo 6 caracteres) e a permissão.
+Para criar alguém: entre como admin, abra a aba **Usuários**, informe nome, login, senha (mínimo 3 caracteres) e a permissão.
 
 ## Números de exemplo
 

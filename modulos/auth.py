@@ -47,10 +47,10 @@ def listar_usuarios():
 def criar_usuario(login: str, nome: str, senha: str, perfil: str):
     usuario = texto(login, 40).casefold()
     nome_limpo = texto(nome, 80)
-    if not usuario or not nome_limpo:
-        return "Informe o nome e o login."
-    if len(senha) < 4:
-        return "A senha precisa ter pelo menos 4 caracteres."
+    if len(usuario) < 3 or not nome_limpo:
+        return "Informe nome e login com pelo menos 3 caracteres."
+    if len(senha) < 3:
+        return "A senha precisa ter pelo menos 3 caracteres."
     if perfil not in {"admin", "operador"}:
         return "Escolha o perfil administrador ou operador."
     salt, digest = hash_senha(senha)
@@ -71,8 +71,8 @@ def criar_usuario(login: str, nome: str, senha: str, perfil: str):
 
 
 def redefinir_senha(login: str, senha: str):
-    if len(senha) < 4:
-        return "A senha precisa ter pelo menos 4 caracteres."
+    if len(senha) < 3:
+        return "A senha precisa ter pelo menos 3 caracteres."
     salt, digest = hash_senha(senha)
     with conectar() as con:
         cur = con.execute(

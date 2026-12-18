@@ -249,10 +249,10 @@ def tem_usuarios() -> bool:
 def criar_admin(login: str, nome: str, senha: str) -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
-    if not login or not nome:
-        return "Informe o nome e o login."
-    if len(senha or "") < 6:
-        return "A senha precisa ter pelo menos 6 caracteres."
+    if len(login) < 3 or not nome:
+        return "Informe nome e login com pelo menos 3 caracteres."
+    if len(senha or "") < 3:
+        return "A senha precisa ter pelo menos 3 caracteres."
     salt, digest = hash_senha(senha)
     with conectar() as con:
         if usa_postgres():
@@ -286,10 +286,10 @@ def criar_usuario(login: str, nome: str, senha: str, perfil: str = "operador") -
     perfil = (perfil or "operador").strip().casefold()
     if perfil not in {"admin", "operador"}:
         return "Perfil inválido. Use admin ou operador."
-    if not login or not nome:
-        return "Informe o nome e o login."
-    if len(senha or "") < 6:
-        return "A senha precisa ter pelo menos 6 caracteres."
+    if len(login) < 3 or not nome:
+        return "Informe nome e login com pelo menos 3 caracteres."
+    if len(senha or "") < 3:
+        return "A senha precisa ter pelo menos 3 caracteres."
     salt, digest = hash_senha(senha)
     try:
         with conectar() as con:

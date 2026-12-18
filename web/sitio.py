@@ -5,7 +5,7 @@ from __future__ import annotations
 import calendar
 import html
 import json
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -641,10 +641,13 @@ def pagina_gestao(est, avisos) -> str:
     custos = modelo.custos(est)
     caps = modelo.capacidades(est)
     menor, nomes = calculos.gargalo([(n, p) for n, p, _ in caps])
-    hoje = hoje_local().isoformat()
+    hoje_d = hoje_local()
+    hoje = hoje_d.isoformat()
     lancamento = next((item for item in persistencia.listar_producao(40) if item["dia"] == hoje), None)
     meta = int(est.get("meta_dia") or 0)
     produzido = int(lancamento["quantidade"]) if lancamento else int(est.get("producao_dia") or 0)
+    sequencia = _sequencia_meta(meta, hoje_d)
+    semana = _resumo_semana(hoje_d, meta)
     alertas = []
     for nome, pecas, _ in caps:
         if pecas is not None and pecas <= 2:
@@ -673,6 +676,12 @@ def pagina_gestao(est, avisos) -> str:
                 ("Custo / caneleira", formato.moeda(custos["total_peca"]), "Fixo do dia + materiais ÷ produção.", "calculator"),
                 ("Produção hoje", formato.inteiro(produzido), "Lançada na Meta diária / Painel.", "factory"),
                 ("Meta do dia", formato.inteiro(meta) if meta else "—", "Meta em caneleiras (pernas).", "target"),
+                (
+                    "Sequência no alvo",
+                    formato.inteiro(sequencia),
+                    f"Últimos 7 dias: {formato.inteiro(semana['total'])} peç." if semana["dias"] else "Comece lançando a Meta diária.",
+                    "flame",
+                ),
                 ("Ainda possíveis", formato.inteiro(menor) if menor is not None else "—", calculos.juntar_nomes(nomes) or "Complete o estoque.", "package"),
             ]
         )
@@ -710,16 +719,82 @@ def _barra_meta(feito: int, meta: int, rotulo: str) -> str:
     )
 
 
+def _estado_vazio(icone: str, titulo: str, texto: str, acao_html: str = "") -> str:
+    return (
+        "<div class='vazio'>"
+        f"<i data-lucide='{e(icone)}'></i>"
+        f"<strong>{e(titulo)}</strong>"
+        f"<p>{e(texto)}</p>"
+        f"{acao_html}"
+        "</div>"
+    )
+
+
+def _sequencia_meta(meta: int, referencia: date) -> int:
+    """Dias seguidos batendo a meta, contando de trás a partir de hoje (ou ontem se hoje vazio)."""
+    if meta <= 0:
+        return 0
+    mapa = {item["dia"]: int(item["quantidade"]) for item in persistencia.listar_producao(120)}
+    d = referencia
+    if d.isoformat() not in mapa:
+        d = d - timedelta(days=1)
+    streak = 0
+    for _ in range(120):
+        qtd = mapa.get(d.isoformat())
+        if qtd is None or qtd < meta:
+            break
+        streak += 1
+        d -= timedelta(days=1)
+    return streak
+
+
+def _resumo_semana(hoje: date, meta: int) -> dict:
+    mapa = {item["dia"]: int(item["quantidade"]) for item in persistencia.listar_producao(21)}
+    total = 0
+    dias = 0
+    bateu = 0
+    for i in range(7):
+        d = hoje - timedelta(days=i)
+        qtd = mapa.get(d.isoformat())
+        if qtd is None:
+            continue
+        total += qtd
+        dias += 1
+        if meta > 0 and qtd >= meta:
+            bateu += 1
+    return {"total": total, "dias": dias, "bateu": bateu, "media": (total / dias) if dias else 0}
+
+
 def pagina_meta(est, avisos, user=None) -> str:
     hoje = hoje_local()
     ano_mes = hoje.strftime("%Y-%m")
     meta = int(est.get("meta_dia") or 0)
     lancamentos = persistencia.producao_do_mes(ano_mes)
     por_dia = {item["dia"]: item for item in lancamentos}
+    # Garante ontem mesmo quando vira o mês.
+    ontem = hoje - timedelta(days=1)
+    ontem_iso = ontem.isoformat()
+    if ontem_iso not in por_dia:
+        extras = {item["dia"]: item for item in persistencia.listar_producao(14)}
+        if ontem_iso in extras:
+            por_dia[ontem_iso] = extras[ontem_iso]
     hoje_iso = hoje.isoformat()
     atual = por_dia.get(hoje_iso)
     qtd_hoje = int(atual["quantidade"]) if atual else 0
     obs_hoje = atual["observacao"] if atual else ""
+    qtd_ontem = int(por_dia[ontem_iso]["quantidade"]) if ontem_iso in por_dia else None
+    if qtd_ontem is None:
+        vs_ontem = "Sem lançamento ontem"
+    else:
+        delta = qtd_hoje - qtd_ontem
+        if delta > 0:
+            vs_ontem = f"+{formato.inteiro(delta)} vs ontem ({formato.inteiro(qtd_ontem)})"
+        elif delta < 0:
+            vs_ontem = f"{formato.inteiro(delta)} vs ontem ({formato.inteiro(qtd_ontem)})"
+        else:
+            vs_ontem = f"Igual a ontem ({formato.inteiro(qtd_ontem)})"
+    sequencia = _sequencia_meta(meta, hoje)
+    semana = _resumo_semana(hoje, meta)
     dias_mes = calendar.monthrange(hoje.year, hoje.month)[1]
     meta_mes = meta * dias_mes
     total_mes = sum(item["quantidade"] for item in lancamentos)
@@ -787,8 +862,25 @@ def pagina_meta(est, avisos, user=None) -> str:
         )
         + cards(
             [
-                ("Produção de hoje", formato.inteiro(qtd_hoje), data_br(hoje_iso), "factory"),
+                ("Produção de hoje", formato.inteiro(qtd_hoje), vs_ontem, "factory"),
                 ("Meta do dia", formato.inteiro(meta) if meta else "—", "Caneleiras (pernas) por dia.", "target"),
+                (
+                    "Sequência batendo meta",
+                    formato.inteiro(sequencia),
+                    "Dias seguidos no alvo (fuso de São Paulo).",
+                    "flame",
+                ),
+                (
+                    "Últimos 7 dias",
+                    formato.inteiro(semana["total"]),
+                    (
+                        f"Média {formato.inteiro(round(semana['media']))}/dia · "
+                        f"{formato.inteiro(semana['bateu'])}/{formato.inteiro(semana['dias'])} no alvo"
+                        if semana["dias"]
+                        else "Sem lançamentos nesta semana."
+                    ),
+                    "calendar-range",
+                ),
                 (
                     "Dias que bateram a meta",
                     f"{formato.inteiro(dias_bateu)}/{formato.inteiro(dias_com_lancamento)}",
@@ -812,7 +904,7 @@ def pagina_meta(est, avisos, user=None) -> str:
         + "<label class='campo'><span>Dia</span>"
         f"<input id='prod-dia' type='date' value='{e(hoje_iso)}' max='{e(hoje_iso)}'></label>"
         + "<label class='campo'><span>Caneleiras produzidas</span>"
-        f"<input id='prod-qtd' inputmode='numeric' value='{e(qtd_hoje or '')}' placeholder='Ex.: 18'></label>"
+        f"<input id='prod-qtd' inputmode='numeric' min='0' value='{e(qtd_hoje or '')}' placeholder='Ex.: 18'></label>"
         + "<label class='campo'><span>Observação (opcional)</span>"
         f"<input id='prod-obs' maxlength='200' value='{e(obs_hoje)}' placeholder='Turno, sobras, atrasos…'></label>"
         + "<div class='botoes'>"
@@ -837,8 +929,16 @@ def pagina_meta(est, avisos, user=None) -> str:
                 ["left", "right", "right", "left", "left", "left"],
             )
             if historico
-            else "<p class='nota'>Ainda não há lançamentos neste mês.</p>"
+            else _estado_vazio(
+                "clipboard-list",
+                "Nenhum lançamento neste mês",
+                "Informe a produção de hoje no formulário ao lado e salve.",
+            )
         )
+        + "<div class='barra-acao' id='barra-acao-meta'>"
+        + "<button type='button' class='btn-destaque' id='btn-lancar-prod-fix'>"
+        + "<i data-lucide='save'></i> Salvar lançamento</button>"
+        + "</div>"
     )
 
 
@@ -913,9 +1013,9 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "</section>"
         + "<section class='bloco'>"
         + "<h2>Nova conta</h2>"
-        + "<label class='campo'><span>Nome</span><input id='novo-nome' autocomplete='name'></label>"
-        + "<label class='campo'><span>Login</span><input id='novo-login' autocomplete='username'></label>"
-        + "<label class='campo'><span>Senha</span><input id='novo-senha' type='password' autocomplete='new-password'></label>"
+        + "<label class='campo'><span>Nome</span><input id='novo-nome' autocomplete='name' minlength='3'></label>"
+        + "<label class='campo'><span>Login</span><input id='novo-login' autocomplete='username' minlength='3' maxlength='40'></label>"
+        + "<label class='campo'><span>Senha</span><input id='novo-senha' type='password' autocomplete='new-password' minlength='3'></label>"
         + "<label class='campo'><span>Permissão</span>"
         + "<select id='novo-perfil'><option value='operador'>Operador</option>"
         + "<option value='admin'>Admin</option></select></label>"
@@ -1064,6 +1164,7 @@ body {
 }
 .faixa strong { display:block; color:#fff; letter-spacing:.04em; }
 .faixa span, .faixa .lado { color:#cfcfcf; font-size:.92rem; }
+.faixa .lado { display:flex; flex-direction:column; align-items:flex-end; gap:6px; text-align:right; }
 .casca { display:grid; grid-template-columns: 272px minmax(0, 1fr); align-items:start; min-width:0; }
 .coluna { position:sticky; top:0; align-self:start; max-height:100vh; overflow:auto; background:var(--sidebar); color:#fff; }
 nav { display:flex; flex-direction:column; gap:6px; margin:0; padding:18px 14px 12px; }
@@ -1233,6 +1334,39 @@ tr.gargalo { background:var(--marca-clara); }
 .chk input { width:auto; }
 .sel-perfil { min-width:8rem; }
 
+.vazio {
+  display:grid; place-items:center; text-align:center; gap:8px; padding:28px 18px;
+  border:1px dashed var(--linha); border-radius:14px; background:#fff; color:var(--secundario);
+  animation: entra .3s ease both;
+}
+.vazio svg { width:36px; height:36px; color:var(--marca); }
+.vazio strong { color:var(--tinta); font-size:1.05rem; }
+.vazio p { margin:0; max-width:28rem; }
+
+#toasts {
+  position:fixed; right:14px; bottom:14px; z-index:40; display:grid; gap:8px;
+  width:min(360px, calc(100vw - 28px)); pointer-events:none;
+}
+.toast {
+  pointer-events:auto; background:#111; color:#fff; border-left:4px solid var(--marca);
+  border-radius:12px; padding:12px 14px; box-shadow:0 14px 30px rgba(17,17,17,.22);
+  animation: sobe .25s ease both; font-size:.95rem;
+}
+.toast.ok { border-left-color: var(--ok); }
+.toast.erro { border-left-color: var(--marca); background:#1a0a0d; }
+.toast.sumir { opacity:0; transform:translateY(8px); transition: opacity .3s ease, transform .3s ease; }
+
+.chip-salvo {
+  display:inline-flex; align-items:center; gap:6px; padding:4px 10px; border-radius:999px;
+  background:rgba(255,255,255,.08); color:#cfcfcf; font-size:.8rem;
+}
+body.carregando::before {
+  content:""; position:fixed; top:0; left:0; right:0; height:3px; z-index:50;
+  background:linear-gradient(90deg, transparent, var(--marca), transparent);
+  background-size:220% 100%; animation: brilho .75s linear infinite;
+}
+.barra-acao { display:none; }
+
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
   .faixa { flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; }
@@ -1262,6 +1396,15 @@ tr.gargalo { background:var(--marca-clara); }
   .cal-dia strong { font-size:.8rem; }
   .meta-topo { flex-direction:column; align-items:flex-start; }
   .btn-destaque, .btn-pdf { width:100% !important; }
+  .barra-acao {
+    display:flex; position:fixed; left:0; right:0; bottom:0; z-index:30; gap:8px;
+    padding:10px 12px calc(10px + env(safe-area-inset-bottom));
+    background:rgba(255,255,255,.94); border-top:1px solid var(--linha);
+    backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px);
+  }
+  .barra-acao .btn-destaque { width:100% !important; margin:0; min-height:48px; }
+  body.tem-barra-acao { padding-bottom: calc(72px + env(safe-area-inset-bottom)); }
+  #toasts { bottom: calc(76px + env(safe-area-inset-bottom)); right:10px; left:10px; width:auto; }
 }
 """
 
@@ -1269,6 +1412,20 @@ tr.gargalo { background:var(--marca-clara); }
 ROTEIRO = r"""
 function icones() {
   if (window.lucide && lucide.createIcons) lucide.createIcons();
+}
+function toast(texto, tipo) {
+  let caixa = document.getElementById("toasts");
+  if (!caixa) {
+    caixa = document.createElement("div");
+    caixa.id = "toasts";
+    document.body.appendChild(caixa);
+  }
+  const el = document.createElement("div");
+  el.className = "toast " + (tipo || "ok");
+  el.textContent = texto;
+  caixa.appendChild(el);
+  setTimeout(() => el.classList.add("sumir"), 2600);
+  setTimeout(() => el.remove(), 3200);
 }
 function dados() {
   return JSON.parse(document.getElementById("dados").textContent);
@@ -1316,9 +1473,9 @@ function telaLogin(modoCriar) {
     <p class="subtitulo">${sub}</p>
     ${extra}
     <label class="campo"><span>Usuário</span><div class="campo-ico"><i data-lucide="user"></i>
-      <input id="login-user" autocomplete="username" placeholder="usuario"></div></label>
+      <input id="login-user" autocomplete="username" minlength="3" maxlength="40" placeholder="usuario"></div></label>
     <label class="campo"><span>Senha</span><div class="campo-ico"><i data-lucide="lock"></i>
-      <input id="login-pass" type="password" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="••••"></div></label>
+      <input id="login-pass" type="password" minlength="3" autocomplete="${modoCriar ? "new-password" : "current-password"}" placeholder="•••"></div></label>
     <button type="button" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> ${modoCriar ? "Criar e entrar" : "Entrar"}</button>
     <p class="msg" id="login-msg"></p>
     <p class="rodape">PUNX FIGHT · caneleiras · dados no servidor</p>
@@ -1330,17 +1487,20 @@ async function aoEntrar(modoCriar) {
   const login = (document.getElementById("login-user").value || "").trim().toLowerCase();
   const senha = document.getElementById("login-pass").value || "";
   const nome = (document.getElementById("login-nome")?.value || "").trim() || login;
-  if (!login || senha.length < 6) {
-    msg.textContent = "Informe usuário e senha com pelo menos 6 caracteres.";
+  if (login.length < 3 || senha.length < 3) {
+    msg.textContent = "Informe usuário e senha com pelo menos 3 caracteres.";
     return;
   }
   const url = modoCriar ? "/auth/setup" : "/auth/login";
   const { ok, pacote } = await api(url, { login, senha, nome });
   if (!ok) {
-    msg.textContent = (pacote && pacote.erro) || "Não consegui entrar.";
+    const erro = (pacote && pacote.erro) || "Não consegui entrar.";
+    msg.textContent = erro;
+    toast(erro, "erro");
     return;
   }
   contaAtual = pacote.usuario;
+  toast("Bem-vindo, " + (contaAtual.nome || contaAtual.login) + "!", "ok");
   await abrirPainel();
 }
 async function mostrarLogin() {
@@ -1390,39 +1550,50 @@ async function enviar(acao, extra, estado, forcarServidor) {
   const meu = ++pedido;
   let corpo = estado;
   if (!forcarServidor) corpo = estado || coletar();
-  const resposta = await fetch("/calcular", {
-    method: "POST",
-    credentials: "same-origin",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      estado: forcarServidor ? null : corpo,
-      usar_servidor: !!forcarServidor,
-      acao: acao || "salvar",
-      extra: extra || ""
-    })
-  });
-  if (meu !== pedido) return;
-  if (resposta.status === 401) {
-    contaAtual = null;
-    await mostrarLogin();
-    return;
-  }
-  if (!resposta.ok) throw new Error("resposta");
-  const pacote = await resposta.json();
-  if (meu !== pedido) return;
-  if (pacote.usuario) contaAtual = pacote.usuario;
-  document.getElementById("porta").innerHTML = pacote.html;
-  ligar();
-  const atual = document.querySelector("nav button.atual");
-  if (atual) atual.scrollIntoView({ inline: "center", block: "nearest" });
-  if (acao === "pagina") {
-    const titulo = document.querySelector("main h1");
-    if (titulo) titulo.scrollIntoView({ block: "start" });
+  document.body.classList.add("carregando");
+  try {
+    const resposta = await fetch("/calcular", {
+      method: "POST",
+      credentials: "same-origin",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        estado: forcarServidor ? null : corpo,
+        usar_servidor: !!forcarServidor,
+        acao: acao || "salvar",
+        extra: extra || ""
+      })
+    });
+    if (meu !== pedido) return;
+    if (resposta.status === 401) {
+      contaAtual = null;
+      await mostrarLogin();
+      return;
+    }
+    if (!resposta.ok) throw new Error("resposta");
+    const pacote = await resposta.json();
+    if (meu !== pedido) return;
+    if (pacote.usuario) contaAtual = pacote.usuario;
+    document.getElementById("porta").innerHTML = pacote.html;
+    ligar();
+    const chip = document.getElementById("chip-salvo");
+    if (chip) {
+      const agora = new Date();
+      chip.textContent = "Salvo " + agora.toLocaleTimeString("pt-BR", { hour: "2-digit", minute: "2-digit" });
+    }
+    const atual = document.querySelector("nav button.atual");
+    if (atual) atual.scrollIntoView({ inline: "center", block: "nearest" });
+    if (acao === "pagina") {
+      const titulo = document.querySelector("main h1");
+      if (titulo) titulo.scrollIntoView({ block: "start" });
+    }
+  } finally {
+    if (meu === pedido) document.body.classList.remove("carregando");
   }
 }
 let espera = 0;
 function ligar() {
   icones();
+  document.body.classList.toggle("tem-barra-acao", !!document.getElementById("barra-acao-meta"));
 
   const pdfBtn = document.getElementById("btn-pdf");
   if (pdfBtn) pdfBtn.addEventListener("click", () => baixarPdf().catch(falha));
@@ -1436,6 +1607,7 @@ function ligar() {
   if (sair) sair.addEventListener("click", async () => {
     await api("/auth/logout", {});
     contaAtual = null;
+    toast("Você saiu da conta.", "ok");
     await mostrarLogin();
   });
   if (quem && quem.perfil !== "admin") {
@@ -1455,7 +1627,7 @@ function ligar() {
   document.querySelectorAll("input[data-c]").forEach((el) => {
     el.addEventListener("change", () => {
       clearTimeout(espera);
-      espera = setTimeout(() => enviar("salvar").catch(falha), 250);
+      espera = setTimeout(() => enviar("salvar").then(() => toast("Números salvos.", "ok")).catch(falha), 250);
     });
   });
   const baixar = document.getElementById("baixar");
@@ -1467,6 +1639,7 @@ function ligar() {
     link.download = "caneleiras.json";
     link.click();
     URL.revokeObjectURL(url);
+    toast("Cópia baixada.", "ok");
   });
   const restaurar = document.getElementById("restaurar");
   if (restaurar) restaurar.addEventListener("change", () => {
@@ -1475,7 +1648,7 @@ function ligar() {
     const leitor = new FileReader();
     leitor.onload = () => {
       try {
-        enviar("salvar", "", JSON.parse(String(leitor.result))).catch(falha);
+        enviar("salvar", "", JSON.parse(String(leitor.result))).then(() => toast("Cópia restaurada.", "ok")).catch(falha);
       } catch (erro) {
         falha();
       }
@@ -1486,6 +1659,7 @@ function ligar() {
 function falha() {
   const aviso = document.getElementById("falha");
   if (aviso) aviso.hidden = false;
+  toast("Não consegui concluir esta conta.", "erro");
 }
 async function refrescarPagina(nome) {
   await enviar("pagina", nome || "", null, false).catch(falha);
@@ -1505,32 +1679,43 @@ function ligarMeta() {
       qtdEl && qtdEl.focus();
     });
   });
-  btn.addEventListener("click", async () => {
+  async function salvarLancamento() {
     const dia = (diaEl && diaEl.value) || "";
     const quantidade = Number((qtdEl && qtdEl.value) || 0);
     const observacao = (obsEl && obsEl.value) || "";
     const metaInput = document.querySelector('input[data-c="meta_dia"]');
     const corpo = { dia, quantidade, observacao };
     if (metaInput && !metaInput.disabled) corpo.meta_dia = Number(metaInput.value || 0);
+    document.body.classList.add("carregando");
     const { ok, pacote } = await api("/producao/lancar", corpo);
+    document.body.classList.remove("carregando");
     if (!ok) {
-      msg.textContent = (pacote && pacote.erro) || "Não consegui salvar o lançamento.";
+      const erro = (pacote && pacote.erro) || "Não consegui salvar o lançamento.";
+      msg.textContent = erro;
+      toast(erro, "erro");
       return;
     }
     msg.textContent = "Lançamento salvo.";
+    toast("Produção do dia salva.", "ok");
     await refrescarPagina("Meta diária");
-  });
+  }
+  btn.addEventListener("click", () => salvarLancamento().catch(falha));
+  const btnFixo = document.getElementById("btn-lancar-prod-fix");
+  if (btnFixo) btnFixo.addEventListener("click", () => salvarLancamento().catch(falha));
   const apagar = document.getElementById("btn-apagar-prod");
   if (apagar) apagar.addEventListener("click", async () => {
     const dia = (diaEl && diaEl.value) || "";
-    if (!dia) { msg.textContent = "Escolha o dia."; return; }
+    if (!dia) { msg.textContent = "Escolha o dia."; toast("Escolha o dia.", "erro"); return; }
     if (!window.confirm("Apagar o lançamento deste dia?")) return;
     const { ok, pacote } = await api("/producao/apagar", { dia });
     if (!ok) {
-      msg.textContent = (pacote && pacote.erro) || "Não apaguei.";
+      const erro = (pacote && pacote.erro) || "Não apaguei.";
+      msg.textContent = erro;
+      toast(erro, "erro");
       return;
     }
     msg.textContent = "Dia apagado.";
+    toast("Lançamento apagado.", "ok");
     await refrescarPagina("Meta diária");
   });
 }
@@ -1542,8 +1727,16 @@ function ligarUsuarios() {
     const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
     const senha = document.getElementById("novo-senha").value || "";
     const perfil = document.getElementById("novo-perfil").value || "operador";
+    if (login.length < 3 || senha.length < 3) {
+      const erro = "Login e senha com pelo menos 3 caracteres.";
+      msg.textContent = erro;
+      toast(erro, "erro");
+      return;
+    }
     const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil });
-    msg.textContent = ok ? "Usuário criado." : ((pacote && pacote.erro) || "Não criou.");
+    const texto = ok ? "Usuário criado." : ((pacote && pacote.erro) || "Não criou.");
+    msg.textContent = texto;
+    toast(texto, ok ? "ok" : "erro");
     if (ok) await refrescarPagina("Usuários");
   });
   const msgLista = document.getElementById("msg-user-lista");
@@ -1552,9 +1745,10 @@ function ligarUsuarios() {
       const { ok, pacote } = await api("/auth/usuarios/atualizar", {
         login: el.dataset.login, perfil: el.value
       });
-      if (msgLista) msgLista.textContent = ok ? "Permissão atualizada." : ((pacote && pacote.erro) || "Não atualizou.");
-      if (ok) await refrescarPagina("Usuários");
-      else await refrescarPagina("Usuários");
+      const texto = ok ? "Permissão atualizada." : ((pacote && pacote.erro) || "Não atualizou.");
+      if (msgLista) msgLista.textContent = texto;
+      toast(texto, ok ? "ok" : "erro");
+      await refrescarPagina("Usuários");
     });
   });
   document.querySelectorAll(".chk-ativo").forEach((el) => {
@@ -1562,7 +1756,9 @@ function ligarUsuarios() {
       const { ok, pacote } = await api("/auth/usuarios/atualizar", {
         login: el.dataset.login, ativo: el.checked ? 1 : 0
       });
-      if (msgLista) msgLista.textContent = ok ? "Status atualizado." : ((pacote && pacote.erro) || "Não atualizou.");
+      const texto = ok ? "Status atualizado." : ((pacote && pacote.erro) || "Não atualizou.");
+      if (msgLista) msgLista.textContent = texto;
+      toast(texto, ok ? "ok" : "erro");
       await refrescarPagina("Usuários");
     });
   });
@@ -1597,10 +1793,13 @@ def documento() -> str:
         "<img src='/assets/logo.jpg' alt='PUNX FIGHT'>"
         "<div><strong>PUNX FIGHT</strong>"
         "<span>Caneleiras · estoque, custos e preço</span></div></div>"
-        "<div class='lado'>1 caneleira = 1 perna 50 cm × 45 cm · 1 par = 2 pernas</div>"
-        "</header>"
+        "<div class='lado'>"
+        "<span class='chip-salvo' id='chip-salvo'>Pronto</span>"
+        "<span>1 caneleira = 1 perna 50 cm × 45 cm · 1 par = 2 pernas</span>"
+        "</div></header>"
         "<p id='falha' class='erro aviso' hidden>Não consegui concluir esta conta. Confira os números e tente de novo.</p>"
         "<div id='porta'></div>"
+        "<div id='toasts' aria-live='polite'></div>"
         f"<script>{ROTEIRO}</script></body></html>"
     )
 

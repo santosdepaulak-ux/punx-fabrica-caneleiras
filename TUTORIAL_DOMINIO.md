@@ -12,7 +12,7 @@ Objetivo: **qualquer pessoa abre o link**, mas **só entra no painel** quem tive
 
 Neste projeto isso já está preparado:
 
-- Login com senha (mínimo 6 caracteres)
+- Login com senha (mínimo 3 caracteres)
 - Botão **Baixar PDF** em cada tela
 - Banco **Postgres** no publish do Grok Build (`web/cursor-app.json`)
 - Docker com volume em `dados_hospedagem/` para VPS
@@ -106,7 +106,7 @@ Guia complementar: [HOSTING.md](HOSTING.md)
 ## Passo a passo do primeiro login (qualquer opção)
 
 1. Abra o endereço do site.
-2. Se aparecer **Criar administrador**, preencha nome, usuário e senha (mín. 6 caracteres) **só nesta primeira vez**.
+2. Se aparecer **Criar administrador**, preencha nome, usuário e senha (mín. 3 caracteres) **só nesta primeira vez**.
 3. Entre no painel.
 4. Na lateral (**Usuários**), crie o operador da produção.
 5. Teste em outro celular: abra o mesmo link → **Entrar** com o usuário que você criou → altere um número → no outro aparelho atualize e confira se o número é o mesmo.
