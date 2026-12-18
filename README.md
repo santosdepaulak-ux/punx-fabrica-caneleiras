@@ -25,13 +25,16 @@ docker compose up -d --build
 
 Veja também **[HOSTING.md](HOSTING.md)** e **[TUTORIAL_DOMINIO.md](TUTORIAL_DOMINIO.md)**.
 
-### E-mail de alerta de estoque (opcional)
+### E-mail, WhatsApp e backup (opcional)
 
-Quando um material fica com ≤ 2 peças possíveis, o painel tenta avisar por e-mail as contas que têm e-mail cadastrado (aba **Usuários** ou **Minha conta**). Defina no servidor:
+Copie `.env.example` e preencha no Railway:
 
-- `SMTP_HOST`, `SMTP_PORT` (padrão 587), `SMTP_USER`, `SMTP_PASS`, `SMTP_FROM`
+- **SMTP_*** — alertas, “esqueci a senha” e backup semanal (CSV + JSON)
+- **PUBLIC_BASE_URL** — URL pública (links de redefinir senha)
+- **WHATSAPP_WEBHOOK_URL** ou **WHATSAPP_CALLMEBOT_KEY** — estoque baixo / meta batida só para perfis **Admin** e **Estoque** com telefone
+- **FABRICA_CRON_SECRET** — opcional para `GET/POST /cron/backup` com header `X-Cron-Secret`
 
-Sem SMTP, o alerta continua só no painel / Dashboard TV.
+Na aba **Usuários** → **Permissões Existentes** você marca quais telas cada perfil vê.
 
 ## O que o painel faz
 

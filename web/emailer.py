@@ -12,7 +12,12 @@ def smtp_configurado() -> bool:
     return bool((os.environ.get("SMTP_HOST") or "").strip())
 
 
-def enviar(destinos: list[str], assunto: str, corpo: str) -> tuple[bool, str]:
+def enviar(
+    destinos: list[str],
+    assunto: str,
+    corpo: str,
+    anexos: list[tuple[str, bytes, str]] | None = None,
+) -> tuple[bool, str]:
     destinos = [d.strip() for d in destinos if d and "@" in d]
     if not destinos:
         return False, "Nenhum e-mail de destino cadastrado."
@@ -31,15 +36,23 @@ def enviar(destinos: list[str], assunto: str, corpo: str) -> tuple[bool, str]:
     msg["From"] = remetente
     msg["To"] = ", ".join(destinos)
     msg.set_content(corpo)
+    for nome, conteudo, mime in anexos or []:
+        maintype, _, subtype = (mime or "application/octet-stream").partition("/")
+        msg.add_attachment(
+            conteudo,
+            maintype=maintype or "application",
+            subtype=subtype or "octet-stream",
+            filename=nome,
+        )
     try:
         if porta == 465:
             contexto = ssl.create_default_context()
-            with smtplib.SMTP_SSL(host, porta, context=contexto, timeout=20) as smtp:
+            with smtplib.SMTP_SSL(host, porta, context=contexto, timeout=30) as smtp:
                 if usuario:
                     smtp.login(usuario, senha)
                 smtp.send_message(msg)
         else:
-            with smtplib.SMTP(host, porta, timeout=20) as smtp:
+            with smtplib.SMTP(host, porta, timeout=30) as smtp:
                 smtp.ehlo()
                 try:
                     smtp.starttls(context=ssl.create_default_context())
@@ -51,4 +64,4 @@ def enviar(destinos: list[str], assunto: str, corpo: str) -> tuple[bool, str]:
                 smtp.send_message(msg)
     except Exception as exc:
         return False, f"Falha ao enviar e-mail: {exc}"
-    return True, f"Alerta enviado para {len(destinos)} destinatário(s)."
+    return True, f"E-mail enviado para {len(destinos)} destinatário(s)."

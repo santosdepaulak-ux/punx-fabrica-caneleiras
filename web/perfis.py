@@ -93,7 +93,13 @@ def rotulo(perfil: str) -> str:
 
 
 def paginas_de(perfil: str) -> tuple[str, ...]:
-    return PAGINAS.get((perfil or "").casefold(), PAGINAS["visualizacao"])
+    # Overrides salvos pelo admin em Usuários → Permissões Existentes.
+    try:
+        import persistencia as _persist
+
+        return _persist.paginas_do_perfil(perfil)
+    except Exception:
+        return PAGINAS.get((perfil or "").casefold(), PAGINAS["visualizacao"])
 
 
 def pode_escrever(perfil: str) -> bool:

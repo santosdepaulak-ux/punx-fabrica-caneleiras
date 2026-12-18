@@ -1,7 +1,6 @@
-/* Service worker mínimo: cache de casca estática para abrir offline o login. */
-const CACHE = "punx-v1";
+/* Service worker: assets em cache; HTML/navegação sempre na rede (com fallback offline). */
+const CACHE = "punx-v3";
 const PRECACHE = [
-  "/",
   "/assets/manifest.webmanifest",
   "/assets/icon-192.png",
   "/assets/icon-512.png",
@@ -28,18 +27,37 @@ self.addEventListener("fetch", (event) => {
   if (req.method !== "GET") return;
   const url = new URL(req.url);
   if (url.origin !== self.location.origin) return;
-  // API e mutações: sempre rede
-  if (
+
+  const api =
     url.pathname.startsWith("/auth/") ||
     url.pathname.startsWith("/calcular") ||
     url.pathname.startsWith("/producao/") ||
     url.pathname.startsWith("/estoque/") ||
     url.pathname.startsWith("/pdf") ||
     url.pathname.startsWith("/export/") ||
-    url.pathname === "/tv"
-  ) {
+    url.pathname.startsWith("/cron/") ||
+    url.pathname === "/tv" ||
+    url.pathname === "/saude" ||
+    url.pathname === "/sw.js";
+  if (api) return;
+
+  const navegacao =
+    req.mode === "navigate" ||
+    (req.headers.get("accept") || "").includes("text/html") ||
+    url.pathname === "/" ||
+    url.pathname === "/redefinir";
+
+  if (navegacao) {
+    event.respondWith(
+      fetch(req)
+        .then((res) => res)
+        .catch(() =>
+          caches.match("/").then((c) => c || new Response("Offline. Abra de novo quando tiver rede.", { status: 503 }))
+        )
+    );
     return;
   }
+
   event.respondWith(
     caches.match(req).then((cached) => {
       const fetched = fetch(req)
@@ -51,7 +69,7 @@ self.addEventListener("fetch", (event) => {
           return res;
         })
         .catch(() => cached);
-      return cached || fetched;
+      return fetched.then((res) => res || cached);
     })
   );
 });

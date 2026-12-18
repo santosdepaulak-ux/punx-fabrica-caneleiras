@@ -225,6 +225,22 @@ def iniciar() -> None:
                 enviado_em DOUBLE PRECISION NOT NULL,
                 detalhe TEXT NOT NULL DEFAULT ''
             );
+            CREATE TABLE IF NOT EXISTS reset_senha (
+                token TEXT PRIMARY KEY,
+                login TEXT NOT NULL,
+                expira DOUBLE PRECISION NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS perfil_paginas (
+                perfil TEXT NOT NULL,
+                pagina TEXT NOT NULL,
+                visivel INTEGER NOT NULL DEFAULT 1,
+                PRIMARY KEY (perfil, pagina)
+            );
+            CREATE TABLE IF NOT EXISTS sistema (
+                chave TEXT PRIMARY KEY,
+                valor TEXT NOT NULL,
+                atualizado_em DOUBLE PRECISION NOT NULL
+            );
             """
     with conectar() as con:
         if usa_postgres():
@@ -264,6 +280,11 @@ def _migrar_colunas(con) -> None:
         except Exception:
             pass
         cols = _colunas(con, "usuarios")
+    if "telefone" not in cols:
+        try:
+            con.execute("ALTER TABLE usuarios ADD COLUMN telefone TEXT NOT NULL DEFAULT ''")
+        except Exception:
+            pass
     # SQLite antigo com CHECK (admin, operador): recria tabela sem CHECK.
     if not usa_postgres():
         row = con.execute(
@@ -330,6 +351,12 @@ def _email_limpo(email: str | None) -> str:
     return (email or "").strip()[:120]
 
 
+def _telefone_limpo(telefone: str | None) -> str:
+    bruto = (telefone or "").strip()
+    digitos = "".join(ch for ch in bruto if ch.isdigit() or ch == "+")
+    return digitos[:20]
+
+
 def criar_admin(login: str, nome: str, senha: str, email: str = "") -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
@@ -366,11 +393,17 @@ def criar_operador(login: str, nome: str, senha: str, email: str = "") -> str | 
 
 
 def criar_usuario(
-    login: str, nome: str, senha: str, perfil: str = "operador", email: str = ""
+    login: str,
+    nome: str,
+    senha: str,
+    perfil: str = "operador",
+    email: str = "",
+    telefone: str = "",
 ) -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
     email = _email_limpo(email)
+    telefone = _telefone_limpo(telefone)
     perfil = (perfil or "operador").strip().casefold()
     if perfil not in PERFIS_OK:
         return "Perfil inválido."
@@ -382,8 +415,8 @@ def criar_usuario(
     try:
         with conectar() as con:
             con.execute(
-                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, email, criado_em) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
-                (login, nome, digest, salt, perfil, email, time.time()),
+                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, email, telefone, criado_em) VALUES (?, ?, ?, ?, ?, 1, ?, ?, ?)",
+                (login, nome, digest, salt, perfil, email, telefone, time.time()),
             )
             con.commit()
     except Exception:
@@ -393,25 +426,36 @@ def criar_usuario(
 
 def _row_usuario(row) -> dict:
     email = ""
+    telefone = ""
     try:
         email = row["email"] or ""
     except Exception:
         email = ""
+    try:
+        telefone = row["telefone"] or ""
+    except Exception:
+        telefone = ""
     return {
         "login": row["login"],
         "nome": row["nome"],
         "perfil": row["perfil"],
         "ativo": int(row["ativo"]),
         "email": email,
+        "telefone": telefone,
         "criado_em": float(row["criado_em"]),
     }
 
 
 def listar_usuarios() -> list[dict]:
     with conectar() as con:
-        rows = con.execute(
-            "SELECT login, nome, perfil, ativo, email, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
-        ).fetchall()
+        try:
+            rows = con.execute(
+                "SELECT login, nome, perfil, ativo, email, telefone, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
+            ).fetchall()
+        except Exception:
+            rows = con.execute(
+                "SELECT login, nome, perfil, ativo, email, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
+            ).fetchall()
     return [_row_usuario(row) for row in rows]
 
 
@@ -425,6 +469,41 @@ def emails_alerta() -> list[str]:
         mail = (row["email"] if isinstance(row, dict) else row[0]) or ""
         if "@" in mail:
             saida.append(mail.strip())
+    return saida
+
+
+def emails_admin() -> list[str]:
+    with conectar() as con:
+        rows = con.execute(
+            "SELECT email FROM usuarios WHERE ativo = 1 AND perfil = 'admin' AND email IS NOT NULL AND email <> ''"
+        ).fetchall()
+    saida = []
+    for row in rows:
+        mail = (row["email"] if isinstance(row, dict) else row[0]) or ""
+        if "@" in mail:
+            saida.append(mail.strip())
+    return saida
+
+
+def telefones_whatsapp_alerta() -> list[str]:
+    """Só admin e estoque com telefone recebem WhatsApp de estoque/meta."""
+    with conectar() as con:
+        try:
+            rows = con.execute(
+                """
+                SELECT telefone FROM usuarios
+                WHERE ativo = 1
+                  AND perfil IN ('admin', 'estoque')
+                  AND telefone IS NOT NULL AND telefone <> ''
+                """
+            ).fetchall()
+        except Exception:
+            return []
+    saida = []
+    for row in rows:
+        tel = (row["telefone"] if isinstance(row, dict) else row[0]) or ""
+        if tel.strip():
+            saida.append(tel.strip())
     return saida
 
 
@@ -449,6 +528,7 @@ def atualizar_usuario(
     ativo: int | None = None,
     nome: str | None = None,
     email: str | None = None,
+    telefone: str | None = None,
     quem: str | None = None,
 ) -> str | None:
     login = (login or "").strip().casefold()[:40]
@@ -467,7 +547,12 @@ def atualizar_usuario(
             email_atual = row["email"] or ""
         except Exception:
             email_atual = ""
+        try:
+            tel_atual = row["telefone"] or ""
+        except Exception:
+            tel_atual = ""
         novo_email = email_atual if email is None else _email_limpo(email)
+        novo_tel = tel_atual if telefone is None else _telefone_limpo(telefone)
         if not novo_nome:
             return "Informe o nome."
         era_admin_ativo = row["perfil"] == "admin" and int(row["ativo"]) == 1
@@ -481,10 +566,16 @@ def atualizar_usuario(
                 return "Precisa ficar pelo menos um administrador ativo."
         if quem and quem == login and novo_ativo == 0:
             return "Você não pode desativar a própria conta."
-        con.execute(
-            "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ?, email = ? WHERE login = ?",
-            (novo_nome, novo_perfil, novo_ativo, novo_email, login),
-        )
+        try:
+            con.execute(
+                "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ?, email = ?, telefone = ? WHERE login = ?",
+                (novo_nome, novo_perfil, novo_ativo, novo_email, novo_tel, login),
+            )
+        except Exception:
+            con.execute(
+                "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ?, email = ? WHERE login = ?",
+                (novo_nome, novo_perfil, novo_ativo, novo_email, login),
+            )
         if novo_ativo == 0:
             con.execute("DELETE FROM sessoes WHERE login = ?", (login,))
         con.commit()
@@ -673,15 +764,21 @@ def autenticar(login: str, senha: str) -> tuple[dict | None, str | None]:
     if not ativo:
         return None, "Este usuário está desativado."
     email = ""
+    telefone = ""
     try:
         email = row["email"] or ""
     except Exception:
         email = ""
+    try:
+        telefone = row["telefone"] or ""
+    except Exception:
+        telefone = ""
     return {
         "login": row["login"],
         "nome": row["nome"],
         "perfil": row["perfil"],
         "email": email,
+        "telefone": telefone,
     }, None
 
 
@@ -710,30 +807,47 @@ def usuario_da_sessao(token: str | None) -> dict | None:
         return None
     agora = time.time()
     with conectar() as con:
-        row = con.execute(
-            """
-            SELECT u.login, u.nome, u.perfil, u.ativo, u.email, s.expira
-            FROM sessoes s
-            JOIN usuarios u ON u.login = s.login
-            WHERE s.token = ?
-            """,
-            (token,),
-        ).fetchone()
+        try:
+            row = con.execute(
+                """
+                SELECT u.login, u.nome, u.perfil, u.ativo, u.email, u.telefone, s.expira
+                FROM sessoes s
+                JOIN usuarios u ON u.login = s.login
+                WHERE s.token = ?
+                """,
+                (token,),
+            ).fetchone()
+        except Exception:
+            row = con.execute(
+                """
+                SELECT u.login, u.nome, u.perfil, u.ativo, u.email, s.expira
+                FROM sessoes s
+                JOIN usuarios u ON u.login = s.login
+                WHERE s.token = ?
+                """,
+                (token,),
+            ).fetchone()
         if row is None or float(row["expira"]) < agora or not row["ativo"]:
             if row is not None:
                 con.execute("DELETE FROM sessoes WHERE token = ?", (token,))
                 con.commit()
             return None
     email = ""
+    telefone = ""
     try:
         email = row["email"] or ""
     except Exception:
         email = ""
+    try:
+        telefone = row["telefone"] or ""
+    except Exception:
+        telefone = ""
     return {
         "login": row["login"],
         "nome": row["nome"],
         "perfil": row["perfil"],
         "email": email,
+        "telefone": telefone,
     }
 
 
@@ -765,3 +879,148 @@ def cookie_seguro() -> bool:
         return True
     # Host publicado costuma ser HTTPS.
     return _publicado()
+
+
+def sistema_get(chave: str) -> str | None:
+    with conectar() as con:
+        row = con.execute("SELECT valor FROM sistema WHERE chave = ?", (chave,)).fetchone()
+    if row is None:
+        return None
+    return row["valor"] if isinstance(row, dict) else row[0]
+
+
+def sistema_set(chave: str, valor: str) -> None:
+    with conectar() as con:
+        con.execute(
+            """
+            INSERT INTO sistema (chave, valor, atualizado_em)
+            VALUES (?, ?, ?)
+            ON CONFLICT(chave) DO UPDATE SET
+              valor = excluded.valor,
+              atualizado_em = excluded.atualizado_em
+            """,
+            (chave, str(valor), time.time()),
+        )
+        con.commit()
+
+
+def buscar_usuario_por_login_ou_email(ident: str) -> dict | None:
+    ident = (ident or "").strip()
+    if not ident:
+        return None
+    login = ident.casefold()[:40]
+    with conectar() as con:
+        row = con.execute("SELECT * FROM usuarios WHERE login = ?", (login,)).fetchone()
+        if row is None and "@" in ident:
+            row = con.execute(
+                "SELECT * FROM usuarios WHERE lower(email) = ? AND ativo = 1",
+                (ident.casefold(),),
+            ).fetchone()
+    if row is None:
+        return None
+    return _row_usuario(row)
+
+
+def criar_token_reset(login: str, horas: float = 2.0) -> str:
+    token = secrets.token_urlsafe(32)
+    with conectar() as con:
+        con.execute("DELETE FROM reset_senha WHERE expira < ? OR login = ?", (time.time(), login))
+        con.execute(
+            "INSERT INTO reset_senha (token, login, expira) VALUES (?, ?, ?)",
+            (token, login, time.time() + horas * 3600),
+        )
+        con.commit()
+    return token
+
+
+def consumir_token_reset(token: str, senha_nova: str) -> str | None:
+    token = (token or "").strip()
+    if not token:
+        return "Link inválido."
+    if len(senha_nova or "") < 3:
+        return "A nova senha precisa ter pelo menos 3 caracteres."
+    with conectar() as con:
+        row = con.execute(
+            "SELECT login, expira FROM reset_senha WHERE token = ?", (token,)
+        ).fetchone()
+        if row is None:
+            return "Link inválido ou já usado."
+        if float(row["expira"]) < time.time():
+            con.execute("DELETE FROM reset_senha WHERE token = ?", (token,))
+            con.commit()
+            return "Este link expirou. Peça outro."
+        login = row["login"]
+        salt, digest = hash_senha(senha_nova)
+        con.execute(
+            "UPDATE usuarios SET senha_hash = ?, salt = ? WHERE login = ?",
+            (digest, salt, login),
+        )
+        con.execute("DELETE FROM reset_senha WHERE login = ?", (login,))
+        con.execute("DELETE FROM sessoes WHERE login = ?", (login,))
+        con.commit()
+    return None
+
+
+def matriz_permissoes() -> dict[str, list[str]]:
+    """Retorna {perfil: [paginas visíveis]} com overrides do banco ou padrão."""
+    padrao = {p: list(papeis.PAGINAS[p]) for p in papeis.PERFIS}
+    with conectar() as con:
+        rows = con.execute(
+            "SELECT perfil, pagina, visivel FROM perfil_paginas"
+        ).fetchall()
+    if not rows:
+        return padrao
+    # Se há overrides, começa vazio e só inclui visível=1
+    mapa: dict[str, list[str]] = {p: [] for p in papeis.PERFIS}
+    tem = set()
+    for row in rows:
+        perfil = (row["perfil"] if isinstance(row, dict) else row[0]) or ""
+        pagina = (row["pagina"] if isinstance(row, dict) else row[1]) or ""
+        visivel = int(row["visivel"] if isinstance(row, dict) else row[2])
+        perfil = perfil.casefold()
+        if perfil not in mapa:
+            continue
+        tem.add(perfil)
+        if visivel:
+            if pagina not in mapa[perfil]:
+                mapa[perfil].append(pagina)
+    # Perfis sem nenhuma linha no banco ficam no padrão
+    for p in papeis.PERFIS:
+        if p not in tem:
+            mapa[p] = list(padrao[p])
+    # Admin sempre vê Usuários
+    if "Usuários" not in mapa["admin"]:
+        mapa["admin"].append("Usuários")
+    return mapa
+
+
+def salvar_matriz_permissoes(matriz: dict) -> str | None:
+    """matriz: {perfil: [paginas]}."""
+    if not isinstance(matriz, dict):
+        return "Matriz inválida."
+    todas = list(modelo.PAGINAS)
+    with conectar() as con:
+        con.execute("DELETE FROM perfil_paginas")
+        for perfil in papeis.PERFIS:
+            paginas = matriz.get(perfil) or []
+            if not isinstance(paginas, list):
+                continue
+            escolhidas = [p for p in todas if p in paginas]
+            if perfil == "admin" and "Usuários" not in escolhidas:
+                escolhidas.append("Usuários")
+            if not escolhidas:
+                escolhidas = ["Gestão", "Minha conta"] if "Minha conta" in todas else ["Gestão"]
+            for pagina in todas:
+                con.execute(
+                    "INSERT INTO perfil_paginas (perfil, pagina, visivel) VALUES (?, ?, ?)",
+                    (perfil, pagina, 1 if pagina in escolhidas else 0),
+                )
+        con.commit()
+    return None
+
+
+def paginas_do_perfil(perfil: str) -> tuple[str, ...]:
+    perfil = (perfil or "").casefold()
+    matriz = matriz_permissoes()
+    lista = matriz.get(perfil) or matriz.get("visualizacao") or ["Gestão"]
+    return tuple(lista)

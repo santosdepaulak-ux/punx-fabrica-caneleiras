@@ -7,6 +7,7 @@ CREATE TABLE IF NOT EXISTS usuarios (
     perfil TEXT NOT NULL,
     ativo INTEGER NOT NULL DEFAULT 1,
     email TEXT NOT NULL DEFAULT '',
+    telefone TEXT NOT NULL DEFAULT '',
     criado_em DOUBLE PRECISION NOT NULL
 );
 
@@ -42,4 +43,23 @@ CREATE TABLE IF NOT EXISTS alertas_estoque (
     material TEXT NOT NULL,
     enviado_em DOUBLE PRECISION NOT NULL,
     detalhe TEXT NOT NULL DEFAULT ''
+);
+
+CREATE TABLE IF NOT EXISTS reset_senha (
+    token TEXT PRIMARY KEY,
+    login TEXT NOT NULL,
+    expira DOUBLE PRECISION NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS perfil_paginas (
+    perfil TEXT NOT NULL,
+    pagina TEXT NOT NULL,
+    visivel INTEGER NOT NULL DEFAULT 1,
+    PRIMARY KEY (perfil, pagina)
+);
+
+CREATE TABLE IF NOT EXISTS sistema (
+    chave TEXT PRIMARY KEY,
+    valor TEXT NOT NULL,
+    atualizado_em DOUBLE PRECISION NOT NULL
 );

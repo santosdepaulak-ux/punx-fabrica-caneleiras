@@ -10,14 +10,17 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import calculos
+import backup as backup_semanal
 import emailer
 import estado as modelo
 import exportacoes
 import formato
+import os
 import persistencia
 import pdfrel
 import perfis as papeis
 import telas_extra
+import whatsapp as zap
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
@@ -1109,19 +1112,39 @@ def pagina_usuarios(est, avisos, user=None) -> str:
                     f"<input class='email-user' data-login='{e(item['login'])}' type='email' "
                     f"value='{e(item.get('email') or '')}' placeholder='email@…'>",
                 ),
+                (
+                    f"<input class='tel-user' data-login='{e(item['login'])}' type='tel' "
+                    f"value='{e(item.get('telefone') or '')}' placeholder='5511999…'>",
+                ),
                 criado.strftime("%d/%m/%Y %H:%M"),
             ]
         )
     opcoes_novo = "".join(
         f"<option value='{e(p)}'>{e(papeis.rotulo(p))}</option>" for p in papeis.PERFIS
     )
+    matriz = persistencia.matriz_permissoes()
+    cab_perm = ["Tela"] + [papeis.rotulo(p) for p in papeis.PERFIS]
+    linhas_perm = []
+    for pagina in modelo.PAGINAS:
+        cells = [pagina]
+        for perfil in papeis.PERFIS:
+            marcado = pagina in (matriz.get(perfil) or [])
+            travado = perfil == "admin" and pagina == "Usuários"
+            cells.append(
+                (
+                    f"<label class='chk'><input type='checkbox' class='chk-perm' "
+                    f"data-perfil='{e(perfil)}' data-pagina='{e(pagina)}'"
+                    f"{' checked' if marcado else ''}{' disabled' if travado else ''}></label>",
+                )
+            )
+        linhas_perm.append(cells)
     return (
-        cabecalho_tela("Usuários e permissões", "Quem entra e o que cada um pode alterar.")
+        cabecalho_tela("Usuários e permissões", "Quem entra, o que vê e para onde vão os alertas.")
         + notas(avisos)
         + nota(
-            "Admin: tudo. Financeiro: custos e preços. Estoque: meta e materiais. "
-            "Operador: dia a dia. Só visualização: lê sem gravar. "
-            "O e-mail recebe alerta quando o estoque fica baixo."
+            "E-mail: alertas de estoque/meta. WhatsApp: só Admin e Estoque com telefone "
+            "(configure WHATSAPP_WEBHOOK_URL ou WHATSAPP_CALLMEBOT_KEY no Railway). "
+            "Em Permissões Existentes você define quais abas cada perfil enxerga."
         )
         + cards(
             [
@@ -1133,10 +1156,18 @@ def pagina_usuarios(est, avisos, user=None) -> str:
                     "shield",
                 ),
                 (
-                    "Com e-mail de alerta",
-                    formato.inteiro(sum(1 for u in usuarios if u.get("email") and u["ativo"])),
-                    "Recebem aviso de material acabando.",
-                    "mail",
+                    "Com WhatsApp (admin/estoque)",
+                    formato.inteiro(
+                        sum(
+                            1
+                            for u in usuarios
+                            if u.get("telefone")
+                            and u["ativo"]
+                            and u["perfil"] in {"admin", "estoque"}
+                        )
+                    ),
+                    "Recebem estoque baixo e meta batida.",
+                    "smartphone",
                 ),
             ]
         )
@@ -1145,9 +1176,9 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "<h2>Contas cadastradas</h2>"
         + (
             tabela(
-                ["Nome", "Login", "Permissão", "Status", "E-mail alerta", "Criado em"],
+                ["Nome", "Login", "Permissão", "Status", "E-mail", "WhatsApp", "Criado em"],
                 linhas,
-                ["left", "left", "left", "left", "left", "left"],
+                ["left", "left", "left", "left", "left", "left", "left"],
             )
             if linhas
             else "<p class='nota'>Nenhum usuário ainda.</p>"
@@ -1159,6 +1190,7 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "<label class='campo'><span>Nome</span><input id='novo-nome' autocomplete='name' minlength='3'></label>"
         + "<label class='campo'><span>Login</span><input id='novo-login' autocomplete='username' minlength='3' maxlength='40'></label>"
         + "<label class='campo'><span>E-mail (alertas)</span><input id='novo-email' type='email' placeholder='opcional'></label>"
+        + "<label class='campo'><span>Telefone WhatsApp</span><input id='novo-tel' type='tel' placeholder='5511999999999'></label>"
         + "<label class='campo'><span>Senha</span><input id='novo-senha' type='password' autocomplete='new-password' minlength='3'></label>"
         + "<label class='campo'><span>Permissão</span>"
         + f"<select id='novo-perfil'>{opcoes_novo}</select></label>"
@@ -1166,6 +1198,17 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "<i data-lucide='user-plus'></i> Criar usuário</button></div>"
         + "<p class='miudo' id='msg-op'></p>"
         + "</section></div>"
+        + "<section class='bloco' style='margin-top:16px'>"
+        + "<h2>Permissões Existentes</h2>"
+        + "<p class='miudo'>Marque o que cada permissão consegue enxergar no menu. Admin sempre vê Usuários.</p>"
+        + tabela(cab_perm, linhas_perm, ["left"] + ["center"] * len(papeis.PERFIS))
+        + "<div class='botoes' style='margin-top:12px'>"
+        + "<button type='button' class='btn-destaque' id='btn-salvar-perms'>"
+        + "<i data-lucide='shield-check'></i> Salvar permissões de tela</button>"
+        + "<button type='button' id='btn-backup-agora'><i data-lucide='mail'></i> Enviar backup agora</button>"
+        + "</div>"
+        + "<p class='miudo' id='msg-perms'></p>"
+        + "</section>"
     )
 
 
@@ -1669,6 +1712,10 @@ body.modo-login { overflow-x:hidden; }
 .login-card .rodape {
   text-align:center; margin-top:16px; color:#8a7b6c; font-size:.82rem;
 }
+.login-card .link-login {
+  border:0; background:none; color:var(--marca); font:inherit; cursor:pointer;
+  text-decoration:underline; padding:0;
+}
 .login-card .atalhos {
   display:flex; justify-content:space-between; gap:8px; margin-top:4px;
   font-size:.78rem; color:#8a7b6c;
@@ -1676,6 +1723,12 @@ body.modo-login { overflow-x:hidden; }
 .login-card .atalhos kbd {
   font:inherit; border:1px solid #ddd; border-radius:4px; padding:0 5px; background:#f7f2ec;
 }
+#faixa-offline {
+  display:none; position:sticky; top:0; z-index:50; background:#111; color:#fff;
+  padding:8px 14px; text-align:center; font-size:.9rem; border-bottom:2px solid var(--marca);
+}
+#faixa-offline.visivel { display:block; }
+#faixa-offline strong { color:#ffb4bd; }
 @media (max-width: 860px) {
   .login-cenario { grid-template-columns:1fr; gap:22px; }
   .login-hero { text-align:center; order:0; }
@@ -2054,7 +2107,14 @@ function telaLogin(modoCriar) {
         <button type="submit" class="btn-entrar" id="btn-entrar"><i data-lucide="log-in"></i> <span>${modoCriar ? "Criar e entrar" : "Entrar"}</span></button>
         <p class="msg" id="login-msg" role="status"></p>
         <p class="atalhos"><span>Enter para entrar</span><span><kbd>👁</kbd> ver senha</span></p>
-        <p class="rodape">Dados no servidor · tema ringue · PWA no celular</p>
+        ${modoCriar ? "" : `<p class="rodape"><button type="button" class="link-login" id="btn-esqueci">Esqueci a senha</button></p>
+        <div id="box-esqueci" hidden>
+          <label class="campo" data-campo><span>Login ou e-mail</span><div class="campo-ico"><i data-lucide="mail"></i>
+          <input id="esqueci-ident" placeholder="seu.login ou email@…"></div></label>
+          <button type="button" class="btn-entrar" id="btn-enviar-reset"><i data-lucide="send"></i> <span>Enviar link</span></button>
+          <p class="msg" id="msg-esqueci"></p>
+        </div>`}
+        <p class="rodape">Dados no servidor · ringue v2026.12.18 · PWA</p>
       </form>
     </div>
   </div>`;
@@ -2137,6 +2197,25 @@ function ligarLoginInterativo(modoCriar) {
         void card.offsetWidth;
         card.classList.add("erro-shake");
       });
+    });
+  }
+  const esqueci = document.getElementById("btn-esqueci");
+  if (esqueci) {
+    esqueci.addEventListener("click", () => {
+      const box = document.getElementById("box-esqueci");
+      if (box) box.hidden = !box.hidden;
+      icones();
+    });
+  }
+  const enviarReset = document.getElementById("btn-enviar-reset");
+  if (enviarReset) {
+    enviarReset.addEventListener("click", async () => {
+      const ident = (document.getElementById("esqueci-ident")?.value || "").trim();
+      const msg = document.getElementById("msg-esqueci");
+      const { ok, pacote } = await api("/auth/esqueci", { ident });
+      const texto = (pacote && pacote.aviso) || (pacote && pacote.erro) || (ok ? "Se existir conta, enviamos o e-mail." : "Não enviei.");
+      if (msg) { msg.textContent = texto; msg.classList.toggle("ok", !!ok); }
+      toast(texto, ok ? "ok" : "erro");
     });
   }
   setTimeout(() => (user && user.focus()), 80);
@@ -2326,6 +2405,8 @@ function ligar() {
   ligarExportacoes();
   talvezCelebrar();
   talvezOnboarding();
+  atualizarFaixaOffline();
+  sincronizarProducaoOffline().catch(() => {});
   document.querySelectorAll("[data-acao]").forEach((el) => {
     const evento = el.tagName === "SELECT" ? "change" : "click";
     el.addEventListener(evento, () => {
@@ -2406,8 +2487,25 @@ function ligarMeta() {
     const metaInput = document.querySelector('input[data-c="meta_dia"]');
     const corpo = { dia, quantidade, observacao };
     if (metaInput && !metaInput.disabled) corpo.meta_dia = Number(metaInput.value || 0);
+    if (!navigator.onLine) {
+      enfileirarProducao(corpo);
+      msg.textContent = "Sem rede — guardado para sincronizar depois.";
+      toast("Produção guardada offline.", "ok");
+      atualizarFaixaOffline();
+      return;
+    }
     document.body.classList.add("carregando");
-    const { ok, pacote } = await api("/producao/lancar", corpo);
+    let ok, pacote;
+    try {
+      ({ ok, pacote } = await api("/producao/lancar", corpo));
+    } catch (err) {
+      enfileirarProducao(corpo);
+      document.body.classList.remove("carregando");
+      msg.textContent = "Falha de rede — guardado offline.";
+      toast("Produção guardada offline.", "ok");
+      atualizarFaixaOffline();
+      return;
+    }
     document.body.classList.remove("carregando");
     if (!ok) {
       const erro = (pacote && pacote.erro) || "Não consegui salvar o lançamento.";
@@ -2448,6 +2546,7 @@ function ligarUsuarios() {
     const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
     const senha = document.getElementById("novo-senha").value || "";
     const email = (document.getElementById("novo-email")?.value || "").trim();
+    const telefone = (document.getElementById("novo-tel")?.value || "").trim();
     const perfil = document.getElementById("novo-perfil").value || "operador";
     if (login.length < 3 || senha.length < 3) {
       const erro = "Login e senha com pelo menos 3 caracteres.";
@@ -2455,7 +2554,7 @@ function ligarUsuarios() {
       toast(erro, "erro");
       return;
     }
-    const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil, email });
+    const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil, email, telefone });
     const texto = ok ? "Usuário criado." : ((pacote && pacote.erro) || "Não criou.");
     msg.textContent = texto;
     toast(texto, ok ? "ok" : "erro");
@@ -2493,6 +2592,39 @@ function ligarUsuarios() {
       if (msgLista) msgLista.textContent = texto;
       toast(texto, ok ? "ok" : "erro");
     });
+  });
+  document.querySelectorAll(".tel-user").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const { ok, pacote } = await api("/auth/usuarios/atualizar", {
+        login: el.dataset.login, telefone: el.value
+      });
+      const texto = ok ? "Telefone atualizado." : ((pacote && pacote.erro) || "Não atualizou.");
+      if (msgLista) msgLista.textContent = texto;
+      toast(texto, ok ? "ok" : "erro");
+    });
+  });
+  const salvarPerms = document.getElementById("btn-salvar-perms");
+  if (salvarPerms) salvarPerms.addEventListener("click", async () => {
+    const matriz = {};
+    document.querySelectorAll(".chk-perm").forEach((el) => {
+      const p = el.dataset.perfil;
+      if (!matriz[p]) matriz[p] = [];
+      if (el.checked) matriz[p].push(el.dataset.pagina);
+    });
+    const { ok, pacote } = await api("/auth/permissoes", { matriz });
+    const msg = document.getElementById("msg-perms");
+    const texto = ok ? "Permissões de tela salvas." : ((pacote && pacote.erro) || "Não salvei.");
+    if (msg) msg.textContent = texto;
+    toast(texto, ok ? "ok" : "erro");
+    if (ok) await refrescarPagina("Usuários");
+  });
+  const backup = document.getElementById("btn-backup-agora");
+  if (backup) backup.addEventListener("click", async () => {
+    const { ok, pacote } = await api("/cron/backup", { forcar: 1 });
+    const msg = document.getElementById("msg-perms");
+    const texto = (pacote && (pacote.aviso || pacote.erro)) || (ok ? "Backup enviado." : "Não enviei.");
+    if (msg) msg.textContent = texto;
+    toast(texto, ok ? "ok" : "erro");
   });
 }
 function moedaBR(n) {
@@ -2605,12 +2737,16 @@ function ligarConta() {
   const emailBtn = document.getElementById("btn-salvar-email");
   if (emailBtn) emailBtn.addEventListener("click", async () => {
     const email = document.getElementById("conta-email").value || "";
-    const { ok, pacote } = await api("/auth/meus-dados", { email });
+    const telefone = document.getElementById("conta-tel")?.value || "";
+    const { ok, pacote } = await api("/auth/meus-dados", { email, telefone });
     const msg = document.getElementById("msg-email");
-    const texto = ok ? "E-mail salvo." : ((pacote && pacote.erro) || "Não salvei.");
+    const texto = ok ? "Contato salvo." : ((pacote && pacote.erro) || "Não salvei.");
     if (msg) msg.textContent = texto;
     toast(texto, ok ? "ok" : "erro");
-    if (ok && contaAtual) contaAtual.email = email;
+    if (ok && contaAtual) {
+      contaAtual.email = email;
+      contaAtual.telefone = telefone;
+    }
   });
   const senhaBtn = document.getElementById("btn-trocar-senha");
   if (senhaBtn) senhaBtn.addEventListener("click", async () => {
@@ -2712,9 +2848,63 @@ function registrarPwa() {
   if (!("serviceWorker" in navigator)) return;
   navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
+const FILA_PROD = "punx-offline-prod";
+function lerFilaProd() {
+  try { return JSON.parse(localStorage.getItem(FILA_PROD) || "[]"); } catch (e) { return []; }
+}
+function gravarFilaProd(lista) {
+  localStorage.setItem(FILA_PROD, JSON.stringify(lista || []));
+}
+function enfileirarProducao(corpo) {
+  const fila = lerFilaProd();
+  fila.push({ ...corpo, _em: Date.now() });
+  gravarFilaProd(fila);
+}
+function atualizarFaixaOffline() {
+  let faixa = document.getElementById("faixa-offline");
+  if (!faixa) {
+    faixa = document.createElement("div");
+    faixa.id = "faixa-offline";
+    document.body.prepend(faixa);
+  }
+  const n = lerFilaProd().length;
+  const offline = !navigator.onLine;
+  if (!offline && !n) { faixa.classList.remove("visivel"); faixa.textContent = ""; return; }
+  faixa.classList.add("visivel");
+  if (offline) {
+    faixa.innerHTML = n
+      ? `Você está <strong>offline</strong> · <strong>${n}</strong> lançamento(s) aguardando sincronizar`
+      : `Você está <strong>offline</strong> · lançamentos de meta ficam guardados no celular`;
+  } else {
+    faixa.innerHTML = `Online de novo · sincronizando <strong>${n}</strong> lançamento(s)…`;
+  }
+}
+async function sincronizarProducaoOffline() {
+  if (!navigator.onLine || !contaAtual) return;
+  const fila = lerFilaProd();
+  if (!fila.length) { atualizarFaixaOffline(); return; }
+  const restam = [];
+  for (const item of fila) {
+    try {
+      const { ok } = await api("/producao/lancar", item);
+      if (!ok) restam.push(item);
+    } catch (e) {
+      restam.push(item);
+    }
+  }
+  gravarFilaProd(restam);
+  atualizarFaixaOffline();
+  if (fila.length && restam.length < fila.length) {
+    toast("Produção offline sincronizada.", "ok");
+    await refrescarPagina("Meta diária").catch(() => {});
+  }
+}
+window.addEventListener("online", () => { atualizarFaixaOffline(); sincronizarProducaoOffline(); });
+window.addEventListener("offline", atualizarFaixaOffline);
 document.addEventListener("DOMContentLoaded", async () => {
   icones();
   registrarPwa();
+  atualizarFaixaOffline();
   const prefs = prefsLocais();
   sonsLigados = prefs.sons !== 0;
   const btnSom = document.getElementById("btn-som");
@@ -2723,6 +2913,7 @@ document.addEventListener("DOMContentLoaded", async () => {
   if (ok && pacote && pacote.usuario) {
     contaAtual = pacote.usuario;
     await abrirPainel().catch(() => mostrarLogin());
+    await sincronizarProducaoOffline();
   } else {
     await mostrarLogin();
   }
@@ -2808,7 +2999,10 @@ async def inicio(request: Request):
     except OSError:
         # Disco indisponível: ainda mostra a casca e o login; gravações falharão com aviso.
         pass
-    return PAGINA(documento())
+    resp = PAGINA(documento())
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate"
+    resp.headers["Pragma"] = "no-cache"
+    return resp
 
 
 async def auth_status(request: Request):
@@ -2888,6 +3082,7 @@ async def auth_usuarios(request: Request):
         bruto.get("senha"),
         perfil,
         bruto.get("email") or "",
+        bruto.get("telefone") or "",
     )
     if msg:
         return JSONResponse({"erro": msg}, status_code=400)
@@ -2917,6 +3112,7 @@ async def auth_usuarios_atualizar(request: Request):
         ativo=ativo,
         nome=bruto.get("nome"),
         email=bruto.get("email"),
+        telefone=bruto.get("telefone"),
         quem=user.get("login"),
     )
     if msg:
@@ -2958,6 +3154,12 @@ async def producao_lancar(request: Request):
             pass
     est["pagina"] = "Meta diária"
     persistencia.salvar_estado(est)
+    try:
+        qtd = int(bruto.get("quantidade") or 0)
+        meta = int(est.get("meta_dia") or 0)
+        _aviso_meta_batida(qtd, meta, dia)
+    except Exception:
+        pass
     return JSONResponse({"ok": True})
 
 
@@ -2998,18 +3200,43 @@ def _alertas_estoque_email(est: dict) -> None:
             baixos.append((chave, nome, pecas))
     if not baixos:
         return
-    destinos = persistencia.emails_alerta()
-    if not destinos:
-        return
     linhas = "\n".join(f"- {n}: {formato.inteiro(p)} peç. possíveis" for _, n, p in baixos)
-    ok, _msg = emailer.enviar(
-        destinos,
-        "PUNX · estoque baixo",
-        "Materiais com estoque baixo na fábrica:\n\n" + linhas + "\n\nAbra o painel e reponha.",
-    )
-    if ok:
+    texto = "Materiais com estoque baixo na fábrica:\n\n" + linhas + "\n\nAbra o painel e reponha."
+    ok_mail = False
+    destinos = persistencia.emails_alerta()
+    if destinos:
+        ok_mail, _msg = emailer.enviar(destinos, "PUNX · estoque baixo", texto)
+    ok_zap = False
+    tels = persistencia.telefones_whatsapp_alerta()
+    if tels:
+        n, _m = zap.enviar_varios(tels, "PUNX estoque baixo:\n" + linhas)
+        ok_zap = n > 0
+    if ok_mail or ok_zap:
         for chave, nome, pecas in baixos:
             persistencia.registrar_alerta(chave, nome, f"{pecas} peç.")
+
+
+def _aviso_meta_batida(qtd: int, meta: int, dia: str) -> None:
+    if meta <= 0 or qtd < meta:
+        return
+    chave = f"meta:{dia}:{meta}:{qtd}"
+    if persistencia.alerta_ja_enviado(chave, horas=20):
+        return
+    texto = (
+        f"Meta do dia batida! {formato.inteiro(qtd)} caneleiras "
+        f"(meta {formato.inteiro(meta)}) em {dia}."
+    )
+    destinos = persistencia.emails_alerta()
+    ok_mail = False
+    if destinos:
+        ok_mail, _ = emailer.enviar(destinos, "PUNX · meta batida", texto)
+    ok_zap = False
+    tels = persistencia.telefones_whatsapp_alerta()
+    if tels:
+        n, _ = zap.enviar_varios(tels, texto)
+        ok_zap = n > 0
+    if ok_mail or ok_zap:
+        persistencia.registrar_alerta(chave, "meta", texto[:300])
 
 
 async def calcular(request: Request):
@@ -3050,6 +3277,10 @@ async def calcular(request: Request):
             persistencia.salvar_estado(est)
             try:
                 _alertas_estoque_email(est)
+            except Exception:
+                pass
+            try:
+                backup_semanal.talvez_rodar()
             except Exception:
                 pass
     except Exception:
@@ -3121,10 +3352,21 @@ async def auth_meus_dados(request: Request):
     bruto, erro = await _ler_json(request)
     if erro:
         return erro
-    msg = persistencia.atualizar_usuario(user["login"], email=bruto.get("email"), quem=user["login"])
+    msg = persistencia.atualizar_usuario(
+        user["login"],
+        email=bruto.get("email"),
+        telefone=bruto.get("telefone"),
+        quem=user["login"],
+    )
     if msg:
         return JSONResponse({"erro": msg}, status_code=400)
-    return JSONResponse({"ok": True, "email": (bruto.get("email") or "").strip()})
+    return JSONResponse(
+        {
+            "ok": True,
+            "email": (bruto.get("email") or "").strip(),
+            "telefone": (bruto.get("telefone") or "").strip(),
+        }
+    )
 
 
 async def auth_prefs(request: Request):
@@ -3266,9 +3508,147 @@ async def service_worker(_request: Request):
     )
 
 
+def _base_url(request: Request) -> str:
+    env = (os.environ.get("PUBLIC_BASE_URL") or "").strip().rstrip("/")
+    if env:
+        return env
+    return str(request.base_url).rstrip("/")
+
+
+async def auth_esqueci(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    # Resposta genérica para não revelar se o login existe.
+    aviso = "Se a conta existir e tiver e-mail, enviamos o link de redefinição."
+    user = persistencia.buscar_usuario_por_login_ou_email(bruto.get("ident") or "")
+    if user and user.get("email"):
+        token = persistencia.criar_token_reset(user["login"])
+        link = f"{_base_url(request)}/redefinir?token={token}"
+        emailer.enviar(
+            [user["email"]],
+            "PUNX FIGHT · redefinir senha",
+            f"Olá, {user.get('nome') or user['login']}.\n\n"
+            f"Para criar uma nova senha, abra este link (válido por 2 horas):\n{link}\n\n"
+            "Se você não pediu isso, ignore este e-mail.",
+        )
+    elif user and not user.get("email"):
+        return JSONResponse(
+            {"erro": "Esta conta não tem e-mail cadastrado. Peça ao admin para incluir."},
+            status_code=400,
+        )
+    return JSONResponse({"ok": True, "aviso": aviso})
+
+
+async def auth_redefinir(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    msg = persistencia.consumir_token_reset(bruto.get("token") or "", bruto.get("senha_nova") or "")
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True, "aviso": "Senha atualizada. Entre com a nova senha."})
+
+
+async def auth_permissoes(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if user["perfil"] != "admin":
+        return JSONResponse({"erro": "Só o administrador altera permissões de tela."}, status_code=403)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    msg = persistencia.salvar_matriz_permissoes(bruto.get("matriz") or {})
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True, "matriz": persistencia.matriz_permissoes()})
+
+
+async def pagina_redefinir(request: Request):
+    token = (request.query_params.get("token") or "").strip()
+    html = f"""<!DOCTYPE html><html lang="pt-BR"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Redefinir senha · PUNX</title>
+<link href="https://fonts.googleapis.com/css2?family=Oswald:wght@700&family=Source+Sans+3:wght@400;600&display=swap" rel="stylesheet">
+<style>
+body{{margin:0;min-height:100vh;display:grid;place-items:center;font-family:"Source Sans 3",sans-serif;
+background:#111;color:#111;padding:20px}}
+.card{{width:min(400px,100%);background:#f7f2ec;border-radius:16px;padding:24px;border:1px solid #333}}
+h1{{font-family:Oswald,sans-serif;letter-spacing:.06em;text-transform:uppercase;margin:0 0 8px}}
+input{{width:100%;padding:12px;border-radius:10px;border:1px solid #ccc;margin:8px 0 12px;font:inherit}}
+button{{width:100%;padding:12px;border:0;border-radius:10px;background:#C8102E;color:#fff;font:inherit;font-weight:700;cursor:pointer}}
+.msg{{min-height:1.2em;color:#C8102E;margin-top:10px}}
+a{{color:#C8102E}}
+</style></head><body><div class="card">
+<h1>Nova senha</h1>
+<p>PUNX FIGHT · escolha uma senha com pelo menos 3 caracteres.</p>
+<input id="s1" type="password" placeholder="Nova senha" minlength="3">
+<input id="s2" type="password" placeholder="Confirmar senha" minlength="3">
+<button id="ok" type="button">Salvar senha</button>
+<p class="msg" id="msg"></p>
+<p><a href="/">Voltar ao login</a></p>
+</div>
+<script>
+const token = {json.dumps(token)};
+document.getElementById("ok").onclick = async () => {{
+  const s1 = document.getElementById("s1").value || "";
+  const s2 = document.getElementById("s2").value || "";
+  const msg = document.getElementById("msg");
+  if (s1 !== s2) {{ msg.textContent = "As senhas não conferem."; return; }}
+  const r = await fetch("/auth/redefinir", {{
+    method:"POST", credentials:"same-origin",
+    headers:{{"Content-Type":"application/json"}},
+    body: JSON.stringify({{ token, senha_nova: s1 }})
+  }});
+  const p = await r.json().catch(() => ({{}}));
+  if (!r.ok) {{ msg.textContent = p.erro || "Não atualizei."; return; }}
+  msg.style.color = "#1F7A4C";
+  msg.textContent = p.aviso || "Senha atualizada.";
+  setTimeout(() => location.href = "/", 1200);
+}};
+</script></body></html>"""
+    return HTMLResponse(html)
+
+
+async def cron_backup(request: Request):
+    # Autenticado (admin) ou segredo de cron no Railway.
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    persistencia.iniciar()
+    segredo = (os.environ.get("FABRICA_CRON_SECRET") or "").strip()
+    header = (request.headers.get("x-cron-secret") or "").strip()
+    user = _usuario(request)
+    forcar = False
+    try:
+        bruto = await request.json()
+        forcar = bool(bruto.get("forcar"))
+    except Exception:
+        forcar = request.query_params.get("forcar") in {"1", "true"}
+    if user and user.get("perfil") == "admin":
+        forcar = True
+    elif segredo and header and header == segredo:
+        forcar = True
+    elif not (user and user.get("perfil") == "admin"):
+        return JSONResponse({"erro": "Não autorizado."}, status_code=401)
+    ok, msg = backup_semanal.executar_agora(forcar=forcar)
+    if ok:
+        return JSONResponse({"ok": True, "aviso": msg})
+    return JSONResponse({"erro": msg}, status_code=400)
+
+
 app = Starlette(
     routes=[
         Route("/", inicio),
+        Route("/redefinir", pagina_redefinir),
         Route("/calcular", calcular, methods=["POST"]),
         Route("/pdf", gerar_pdf, methods=["POST"]),
         Route("/pdf/precos", pdf_precos, methods=["POST"]),
@@ -3286,9 +3666,13 @@ app = Starlette(
         Route("/auth/senha", auth_senha, methods=["POST"]),
         Route("/auth/meus-dados", auth_meus_dados, methods=["POST"]),
         Route("/auth/prefs", auth_prefs, methods=["POST"]),
+        Route("/auth/esqueci", auth_esqueci, methods=["POST"]),
+        Route("/auth/redefinir", auth_redefinir, methods=["POST"]),
+        Route("/auth/permissoes", auth_permissoes, methods=["POST"]),
         Route("/producao/lancar", producao_lancar, methods=["POST"]),
         Route("/producao/apagar", producao_apagar, methods=["POST"]),
         Route("/estoque/qr", estoque_qr, methods=["POST"]),
+        Route("/cron/backup", cron_backup, methods=["POST", "GET"]),
         Route("/saude", saude),
         Mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets"),
     ]
