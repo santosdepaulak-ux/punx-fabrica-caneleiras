@@ -216,3 +216,77 @@ def _alertas(est: dict) -> list[str]:
     if not est.get("producao_dia"):
         avisos.append("produção do dia vazia")
     return avisos
+
+
+def montar_precos(est: dict, usuario: str) -> bytes:
+    custos = modelo.custos(est)
+    custo = custos["total_peca"]
+    ml = calculos.preco_venda(custo, est["margem"], est["comissao_ml"], 0, "Mercado Livre")
+    shopee = calculos.preco_venda(
+        custo, est["margem"], est["comissao_shopee"], est["taxa_fixa_shopee"], "Shopee"
+    )
+    direta = calculos.preco_venda(custo, est["margem"], 0, 0, "venda direta")
+    pdf = Relatorio("PUNX FIGHT · Tabela de preços", usuario or "usuário")
+    pdf.add_page()
+    pdf.titulo("Preço sugerido por canal")
+    pdf.nota(
+        f"Custo por caneleira: {_v(custo)}. Margem: {_v(est.get('margem'), '%')}. "
+        "Valores para impressão no chão / comercial."
+    )
+    pdf.tabela(
+        ["Canal", "Preço sugerido", "Comissão/taxa", "Lucro unit.", "Fórmula"],
+        [
+            [
+                "Mercado Livre",
+                _v(ml[0]),
+                _v(est.get("comissao_ml"), "%"),
+                _v(ml[1]),
+                "custo ÷ (1 − margem − comissão)",
+            ],
+            [
+                "Shopee",
+                _v(shopee[0]),
+                f"{_v(est.get('comissao_shopee'), '%')} + {_v(est.get('taxa_fixa_shopee'))}",
+                _v(shopee[1]),
+                "(custo + taxa) ÷ (1 − margem − comissão)",
+            ],
+            ["Venda direta", _v(direta[0]), "—", _v(direta[1]), "custo ÷ (1 − margem)"],
+        ],
+        [32, 32, 42, 28, 56],
+    )
+    buf = BytesIO()
+    pdf.output(buf)
+    return buf.getvalue()
+
+
+def montar_semanal(lancamentos: list[dict], meta_dia: int, usuario: str, titulo: str) -> bytes:
+    pdf = Relatorio("PUNX FIGHT · Produção semanal", usuario or "usuário")
+    pdf.add_page()
+    pdf.titulo(titulo)
+    total = sum(int(x.get("quantidade") or 0) for x in lancamentos)
+    bateu = sum(1 for x in lancamentos if meta_dia > 0 and int(x.get("quantidade") or 0) >= meta_dia)
+    pdf.nota(
+        f"Total produzido: {formato.inteiro(total)} · Dias no alvo: {formato.inteiro(bateu)}/"
+        f"{formato.inteiro(len(lancamentos))} · Meta diária: {formato.inteiro(meta_dia) if meta_dia else '—'}"
+    )
+    linhas = []
+    for item in lancamentos:
+        qtd = int(item.get("quantidade") or 0)
+        linhas.append(
+            [
+                item.get("dia"),
+                formato.inteiro(qtd),
+                formato.inteiro(meta_dia) if meta_dia else "—",
+                "Sim" if meta_dia > 0 and qtd >= meta_dia else "Não",
+                item.get("login") or "",
+                (item.get("observacao") or "")[:30],
+            ]
+        )
+    pdf.tabela(
+        ["Dia", "Qtd", "Meta", "Bateu", "Quem", "Obs."],
+        linhas,
+        [28, 18, 18, 18, 28, 80],
+    )
+    buf = BytesIO()
+    pdf.output(buf)
+    return buf.getvalue()

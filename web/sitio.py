@@ -10,10 +10,14 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import calculos
+import emailer
 import estado as modelo
+import exportacoes
 import formato
 import persistencia
 import pdfrel
+import perfis as papeis
+import telas_extra
 from starlette.applications import Starlette
 from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, PlainTextResponse, Response
@@ -888,11 +892,13 @@ def pagina_meta(est, avisos, user=None) -> str:
     sequencia = _sequencia_meta(meta, hoje)
     semana = _resumo_semana(hoje, meta)
     semana_cal = _semana_calendario(hoje, meta)
+    prev = telas_extra.previsao_mes(meta, hoje)
     dias_mes = calendar.monthrange(hoje.year, hoje.month)[1]
     meta_mes = meta * dias_mes
     total_mes = sum(item["quantidade"] for item in lancamentos)
     dias_com_lancamento = len(lancamentos)
     dias_bateu = sum(1 for item in lancamentos if meta > 0 and item["quantidade"] >= meta)
+    bateu_hoje = meta > 0 and qtd_hoje >= meta
     # Calendário visual do mês
     celulas = []
     primeiro_weekday = date(hoje.year, hoje.month, 1).weekday()  # seg=0
@@ -986,7 +992,22 @@ def pagina_meta(est, avisos, user=None) -> str:
                     f"Meta do mês: {formato.inteiro(meta_mes) if meta else '—'} ({formato.inteiro(dias_mes)} dias).",
                     "chart-column",
                 ),
+                (
+                    "Se continuar nesse ritmo",
+                    formato.inteiro(prev["projetado"]),
+                    (
+                        f"Fecha o mês com ~{formato.inteiro(prev['projetado'])} "
+                        f"(média {formato.inteiro(round(prev['media']))}/dia · restam {formato.inteiro(prev['dias_restantes'])} dias)."
+                    ),
+                    "trending-up",
+                ),
             ]
+        )
+        + (
+            f"<div class='celebracao' id='celebracao-meta' data-bateu='{'1' if bateu_hoje else '0'}' hidden>"
+            "<strong>Meta do dia batida!</strong><p>A fábrica está no ritmo. Continue assim.</p></div>"
+            if bateu_hoje
+            else ""
         )
         + _barra_meta(qtd_hoje, meta, "Progresso de hoje")
         + _barra_meta(total_mes, meta_mes, "Progresso do mês")
@@ -1047,6 +1068,11 @@ def pagina_meta(est, avisos, user=None) -> str:
         + "<p class='miudo'>Dias com mais caneleiras nesta semana (segunda a domingo).</p>"
         + _ranking_semana(semana_cal["ranking_ordenado"], meta)
         + "</section></div>"
+        + "<div class='botoes'>"
+        + "<button type='button' id='btn-csv-meta'><i data-lucide='sheet'></i> Exportar CSV da meta</button>"
+        + "<button type='button' id='btn-pdf-semanal'><i data-lucide='file-down'></i> PDF semanal</button>"
+        + "<a class='arquivo' href='/tv' target='_blank' rel='noopener'><i data-lucide='tv'></i> Abrir Dashboard TV</a>"
+        + "</div>"
         + "<div class='barra-acao' id='barra-acao-meta'>"
         + "<button type='button' class='btn-destaque' id='btn-lancar-prod-fix'>"
         + "<i data-lucide='save'></i> Salvar lançamento</button>"
@@ -1064,33 +1090,38 @@ def pagina_usuarios(est, avisos, user=None) -> str:
     linhas = []
     for item in usuarios:
         criado = datetime.fromtimestamp(item["criado_em"], tz=timezone.utc).astimezone(FUSO)
-        sel_admin = " selected" if item["perfil"] == "admin" else ""
-        sel_op = " selected" if item["perfil"] == "operador" else ""
+        opcoes = "".join(
+            f"<option value='{e(p)}'{' selected' if item['perfil'] == p else ''}>{e(papeis.rotulo(p))}</option>"
+            for p in papeis.PERFIS
+        )
         ativo_chk = " checked" if item["ativo"] else ""
         proprio = item["login"] == user.get("login")
         linhas.append(
             [
                 item["nome"],
                 item["login"],
-                (
-                    f"<select class='sel-perfil' data-login='{e(item['login'])}'>"
-                    f"<option value='admin'{sel_admin}>Admin</option>"
-                    f"<option value='operador'{sel_op}>Operador</option>"
-                    f"</select>",
-                ),
+                (f"<select class='sel-perfil' data-login='{e(item['login'])}'>{opcoes}</select>",),
                 (
                     f"<label class='chk'><input type='checkbox' class='chk-ativo' data-login='{e(item['login'])}'{ativo_chk}"
                     f"{' disabled' if proprio else ''}> Ativo</label>",
                 ),
+                (
+                    f"<input class='email-user' data-login='{e(item['login'])}' type='email' "
+                    f"value='{e(item.get('email') or '')}' placeholder='email@…'>",
+                ),
                 criado.strftime("%d/%m/%Y %H:%M"),
             ]
         )
+    opcoes_novo = "".join(
+        f"<option value='{e(p)}'>{e(papeis.rotulo(p))}</option>" for p in papeis.PERFIS
+    )
     return (
         cabecalho_tela("Usuários e permissões", "Quem entra e o que cada um pode alterar.")
         + notas(avisos)
         + nota(
-            "Admin altera taxas, custos fixos, meta e permissões. "
-            "Operador lança produção, estoque e números do dia, sem mudar taxas nem usuários."
+            "Admin: tudo. Financeiro: custos e preços. Estoque: meta e materiais. "
+            "Operador: dia a dia. Só visualização: lê sem gravar. "
+            "O e-mail recebe alerta quando o estoque fica baixo."
         )
         + cards(
             [
@@ -1102,10 +1133,10 @@ def pagina_usuarios(est, avisos, user=None) -> str:
                     "shield",
                 ),
                 (
-                    "Operadores ativos",
-                    formato.inteiro(sum(1 for u in usuarios if u["perfil"] == "operador" and u["ativo"])),
-                    "Lançam o dia a dia da fábrica.",
-                    "hard-hat",
+                    "Com e-mail de alerta",
+                    formato.inteiro(sum(1 for u in usuarios if u.get("email") and u["ativo"])),
+                    "Recebem aviso de material acabando.",
+                    "mail",
                 ),
             ]
         )
@@ -1114,9 +1145,9 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "<h2>Contas cadastradas</h2>"
         + (
             tabela(
-                ["Nome", "Login", "Permissão", "Status", "Criado em"],
+                ["Nome", "Login", "Permissão", "Status", "E-mail alerta", "Criado em"],
                 linhas,
-                ["left", "left", "left", "left", "left"],
+                ["left", "left", "left", "left", "left", "left"],
             )
             if linhas
             else "<p class='nota'>Nenhum usuário ainda.</p>"
@@ -1127,10 +1158,10 @@ def pagina_usuarios(est, avisos, user=None) -> str:
         + "<h2>Nova conta</h2>"
         + "<label class='campo'><span>Nome</span><input id='novo-nome' autocomplete='name' minlength='3'></label>"
         + "<label class='campo'><span>Login</span><input id='novo-login' autocomplete='username' minlength='3' maxlength='40'></label>"
+        + "<label class='campo'><span>E-mail (alertas)</span><input id='novo-email' type='email' placeholder='opcional'></label>"
         + "<label class='campo'><span>Senha</span><input id='novo-senha' type='password' autocomplete='new-password' minlength='3'></label>"
         + "<label class='campo'><span>Permissão</span>"
-        + "<select id='novo-perfil'><option value='operador'>Operador</option>"
-        + "<option value='admin'>Admin</option></select></label>"
+        + f"<select id='novo-perfil'>{opcoes_novo}</select></label>"
         + "<div class='botoes'><button type='button' class='btn-destaque' id='btn-novo-user'>"
         + "<i data-lucide='user-plus'></i> Criar usuário</button></div>"
         + "<p class='miudo' id='msg-op'></p>"
@@ -1150,14 +1181,32 @@ def cabecalho_tela(titulo: str, sub: str = "") -> str:
 
 
 
+telas_extra.bind(
+    {
+        "cabecalho_tela": cabecalho_tela,
+        "campo": campo,
+        "cards": cards,
+        "e": e,
+        "notas": notas,
+        "nota": nota,
+        "hoje_local": hoje_local,
+        "_barra_meta": _barra_meta,
+        "_estado_vazio": _estado_vazio,
+    }
+)
+
+
 PAGINA_DE = {
     "Gestão": pagina_gestao,
     "Meta diária": pagina_meta,
+    "Simulador": telas_extra.pagina_simulador,
     "Custos fixos": pagina_custos,
     "Mercado Livre": pagina_ml,
     "Shopee": pagina_shopee,
     "Painel": pagina_painel,
     "Estoque": pagina_estoque,
+    "Baixa QR": telas_extra.pagina_qr,
+    "Minha conta": telas_extra.pagina_conta,
     "Usuários": pagina_usuarios,
 }
 
@@ -1165,28 +1214,32 @@ PAGINA_DE = {
 ICONES_MENU = {
     "Gestão": "gauge",
     "Meta diária": "target",
+    "Simulador": "flask-conical",
     "Custos fixos": "wallet",
     "Mercado Livre": "store",
     "Shopee": "shopping-bag",
     "Painel": "layout-dashboard",
     "Estoque": "package",
+    "Baixa QR": "qr-code",
+    "Minha conta": "user-cog",
     "Usuários": "users",
 }
 
 
 def _conteudo_pagina(est, avisos, user=None) -> str:
     pagina = est.get("pagina") or "Gestão"
-    if pagina == "Usuários":
-        return pagina_usuarios(est, avisos, user)
-    if pagina == "Meta diária":
-        return pagina_meta(est, avisos, user)
-    return PAGINA_DE[pagina](est, avisos)
+    fn = PAGINA_DE.get(pagina, pagina_gestao)
+    if pagina in {"Usuários", "Meta diária", "Simulador", "Baixa QR", "Minha conta"}:
+        return fn(est, avisos, user)
+    return fn(est, avisos)
 
 
 def miolo(est, avisos, user=None) -> str:
+    perfil = (user or {}).get("perfil") or "visualizacao"
+    permitidas = papeis.paginas_de(perfil)
     links = []
     for nome in modelo.PAGINAS:
-        if nome == "Usuários" and (not user or user.get("perfil") != "admin"):
+        if nome not in permitidas:
             continue
         atual = " class='atual'" if nome == est["pagina"] else ""
         icone = ICONES_MENU.get(nome, "circle")
@@ -1218,15 +1271,19 @@ def miolo(est, avisos, user=None) -> str:
         "</div></aside></div>"
         f"<main class='entra'>{conteudo}</main></div>"
         f"<script type='application/json' id='dados'>{json_seguro(est)}</script>"
+        f"<script type='application/json' id='prefs'>{json_seguro(persistencia.preferencias((user or {}).get('login') or ''))}</script>"
     )
 
 
 ESTILO = """
+@import url('https://fonts.googleapis.com/css2?family=Oswald:wght@500;700&family=Source+Sans+3:wght@400;600;700&display=swap');
 :root {
   color-scheme: light;
-  --tinta:#111111; --linha:#E6E6E6; --fundo:#FAFAFA; --marca:#C8102E;
+  --tinta:#111111; --linha:#E6E6E6; --fundo:#F7F4F1; --marca:#C8102E;
   --marca-escura:#8E0B20; --marca-clara:#FDECEA; --secundario:#6B6B6B; --sidebar:#111111;
   --ok:#1F7A4C; --ok-clara:#E8F6EE;
+  --font-display: "Oswald", "Segoe UI", sans-serif;
+  --font-body: "Source Sans 3", "Segoe UI", sans-serif;
 }
 * { box-sizing: border-box; }
 @keyframes entra { from { opacity:0; transform:translateY(10px); } to { opacity:1; transform:none; } }
@@ -1252,11 +1309,39 @@ ESTILO = """
   }
 }
 body {
-  margin:0; background:
-    radial-gradient(1200px 500px at 10% -10%, rgba(200,16,46,.10), transparent 55%),
-    radial-gradient(900px 400px at 100% 0%, rgba(17,17,17,.07), transparent 50%),
-    linear-gradient(180deg, #fff 0%, var(--fundo) 40%, #fff 100%);
-  color:var(--tinta); font:16px/1.45 "Segoe UI", system-ui, sans-serif;
+  margin:0; color:var(--tinta); font:16px/1.45 var(--font-body);
+  background-color: var(--fundo);
+  background-image:
+    radial-gradient(1200px 500px at 10% -10%, rgba(200,16,46,.12), transparent 55%),
+    radial-gradient(900px 400px at 100% 0%, rgba(17,17,17,.08), transparent 50%),
+    repeating-linear-gradient(135deg, rgba(17,17,17,.018) 0 2px, transparent 2px 8px),
+    linear-gradient(180deg, #fff 0%, var(--fundo) 45%, #fff 100%);
+}
+/* Tema ringue: lona/couro sutis + tipografia de placa */
+body.tema-ringue {
+  background-color: #f3efe9;
+  background-image:
+    radial-gradient(ellipse 80% 50% at 50% -10%, rgba(200,16,46,.14), transparent 55%),
+    radial-gradient(circle at 90% 10%, rgba(90,55,30,.07), transparent 40%),
+    repeating-linear-gradient(0deg, rgba(60,40,25,.035) 0 1px, transparent 1px 3px),
+    repeating-linear-gradient(90deg, rgba(60,40,25,.02) 0 1px, transparent 1px 4px),
+    linear-gradient(165deg, #faf7f2 0%, #efe8df 42%, #f7f2ec 100%);
+}
+body.tema-ringue main h1, body.tema-ringue .marca, body.tema-ringue .faixa strong {
+  font-family: var(--font-display); letter-spacing: .06em; text-transform: uppercase; font-weight: 700;
+}
+body.tema-ringue .coluna {
+  background:
+    radial-gradient(ellipse at 30% 0%, rgba(200,16,46,.18), transparent 45%),
+    linear-gradient(180deg, #0a0a0a 0%, #141210 45%, #0d0c0b 100%);
+  box-shadow: inset -1px 0 0 rgba(212,160,23,.15);
+}
+body.tema-ringue .card.kpi, body.tema-ringue .bloco {
+  border-color: rgba(60,40,25,.12);
+  box-shadow: 0 10px 24px rgba(40,25,15,.06);
+}
+body.tema-ringue .btn-destaque {
+  letter-spacing: .04em; text-transform: uppercase; font-family: var(--font-display); font-weight: 600;
 }
 .entra { animation: entra .28s ease both; }
 .faixa {
@@ -1324,8 +1409,8 @@ main button, main .arquivo {
   color:var(--tinta); background:#fff; border:1px solid var(--linha); width:auto;
 }
 main button:hover, main .arquivo:hover { box-shadow: 0 8px 18px rgba(17,17,17,.12); border-color:var(--marca); color:var(--tinta); }
-h1 { margin:0 0 12px; font-size:1.7rem; letter-spacing:-.02em; }
-h2 { margin:22px 0 10px; font-size:1.15rem; }
+h1 { margin:0 0 12px; font-size:1.7rem; letter-spacing:-.02em; font-family:var(--font-display); text-transform:uppercase; }
+h2 { margin:22px 0 10px; font-size:1.15rem; font-family:var(--font-display); letter-spacing:.02em; }
 .nota, .aviso {
   background:#fff; border:1px solid var(--linha); border-radius:12px; padding:12px 14px;
   box-shadow: 0 8px 24px rgba(17,17,17,.04); animation: entra .3s ease both;
@@ -1515,6 +1600,50 @@ body.carregando::before {
   background-size:200% 100%; animation: brilho 1.1s linear infinite;
 }
 
+.celebracao {
+  margin:12px 0; padding:16px; border-radius:14px; border:1px solid var(--ok);
+  background:var(--ok-clara); animation: sobe .35s ease both;
+}
+.celebracao strong { font-family:var(--font-display); font-size:1.3rem; letter-spacing:.04em; }
+.confete {
+  position:fixed; inset:0; pointer-events:none; z-index:60; overflow:hidden;
+}
+.confete i {
+  position:absolute; top:-10px; width:8px; height:14px; border-radius:2px;
+  animation: cair 2.2s linear forwards;
+}
+@keyframes cair {
+  to { transform: translateY(110vh) rotate(520deg); opacity:0; }
+}
+.qr-grade {
+  display:grid; grid-template-columns:repeat(auto-fit,minmax(150px,1fr)); gap:12px;
+}
+.qr-card {
+  background:#fff; border:1px solid var(--linha); border-radius:12px; padding:12px;
+  display:flex; flex-direction:column; gap:6px; align-items:center; text-align:center;
+}
+.qr-card img { width:120px; height:120px; object-fit:contain; background:#fff; }
+.qr-card code { font-size:.72rem; color:var(--secundario); word-break:break-all; }
+.onboarding {
+  position:fixed; inset:0; z-index:70; background:rgba(0,0,0,.55);
+  display:grid; place-items:center; padding:16px;
+}
+.onboarding .passo {
+  width:min(420px,100%); background:#fff; border-radius:16px; padding:22px;
+  border:2px solid #111; box-shadow:0 24px 50px rgba(0,0,0,.35); animation: sobe .3s ease;
+}
+.onboarding .passo h3 { margin:0 0 8px; font-family:var(--font-display); text-transform:uppercase; }
+.onboarding .seta { color:var(--marca); font-size:1.4rem; margin-bottom:8px; }
+.faixa .lado a, a.arquivo {
+  color:inherit; text-decoration:none; display:inline-flex; align-items:center; gap:8px;
+  border:1px solid #2a2a2a; border-radius:11px; padding:8px 12px; background:#1a1a1a;
+}
+main a.arquivo { color:var(--tinta); background:#fff; border-color:var(--linha); }
+.btn-som {
+  border:1px solid #2a2a2a; background:#1a1a1a; color:#fff; border-radius:999px;
+  min-height:36px; padding:0 12px; cursor:pointer; font:inherit;
+}
+
 @media (max-width: 800px) {
   body { padding-bottom: env(safe-area-inset-bottom); }
   .faixa { flex-direction:column; align-items:flex-start; gap:8px; padding:12px 14px; }
@@ -1558,8 +1687,57 @@ body.carregando::before {
 
 
 ROTEIRO = r"""
+let sonsLigados = true;
+let audioCtx = null;
+function prefsLocais() {
+  try {
+    const el = document.getElementById("prefs");
+    if (el) return JSON.parse(el.textContent);
+  } catch (e) {}
+  return { sons: 1, onboarding_ok: 0 };
+}
 function icones() {
   if (window.lucide && lucide.createIcons) lucide.createIcons();
+}
+function tocar(tipo) {
+  if (!sonsLigados) return;
+  try {
+    audioCtx = audioCtx || new (window.AudioContext || window.webkitAudioContext)();
+    const o = audioCtx.createOscillator();
+    const g = audioCtx.createGain();
+    o.connect(g); g.connect(audioCtx.destination);
+    const agora = audioCtx.currentTime;
+    if (tipo === "meta") {
+      o.frequency.setValueAtTime(523.25, agora);
+      o.frequency.setValueAtTime(659.25, agora + 0.12);
+      o.frequency.setValueAtTime(783.99, agora + 0.24);
+      g.gain.setValueAtTime(0.0001, agora);
+      g.gain.exponentialRampToValueAtTime(0.12, agora + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, agora + 0.45);
+      o.start(agora); o.stop(agora + 0.5);
+    } else {
+      o.type = "triangle";
+      o.frequency.value = 880;
+      g.gain.setValueAtTime(0.0001, agora);
+      g.gain.exponentialRampToValueAtTime(0.06, agora + 0.01);
+      g.gain.exponentialRampToValueAtTime(0.0001, agora + 0.12);
+      o.start(agora); o.stop(agora + 0.14);
+    }
+  } catch (e) {}
+}
+function confete() {
+  const box = document.createElement("div");
+  box.className = "confete";
+  document.body.appendChild(box);
+  const cores = ["#C8102E", "#111", "#fff", "#1F7A4C", "#D4A017"];
+  for (let i = 0; i < 40; i++) {
+    const p = document.createElement("i");
+    p.style.left = Math.random() * 100 + "%";
+    p.style.background = cores[i % cores.length];
+    p.style.animationDelay = (Math.random() * 0.4) + "s";
+    box.appendChild(p);
+  }
+  setTimeout(() => box.remove(), 2400);
 }
 function toast(texto, tipo) {
   let caixa = document.getElementById("toasts");
@@ -1723,6 +1901,11 @@ async function enviar(acao, extra, estado, forcarServidor) {
     const pacote = await resposta.json();
     if (meu !== pedido) return;
     if (pacote.usuario) contaAtual = pacote.usuario;
+    if (pacote.prefs) {
+      sonsLigados = pacote.prefs.sons !== 0;
+      const btnSom = document.getElementById("btn-som");
+      if (btnSom) btnSom.textContent = sonsLigados ? "🔊 Sons" : "🔇 Mudo";
+    }
     document.getElementById("porta").innerHTML = pacote.html;
     ligar();
     const chip = document.getElementById("chip-salvo");
@@ -1760,14 +1943,44 @@ function ligar() {
     toast("Você saiu da conta.", "ok");
     await mostrarLogin();
   });
-  if (quem && quem.perfil !== "admin") {
-    document.querySelectorAll(
-      'input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], input[data-c="dias_mes"], input[data-c="meta_dia"], select[data-acao="faixa_shopee"]'
-    ).forEach((el) => { el.disabled = true; });
-    document.querySelectorAll('input[data-c^="custos."]').forEach((el) => { el.disabled = true; });
+  if (quem) {
+    const p = (quem.perfil || "").toLowerCase();
+    const soLeitura = p === "visualizacao";
+    const podeCustos = p === "admin" || p === "financeiro";
+    const podeMeta = p === "admin";
+    const podeEstoque = p === "admin" || p === "operador" || p === "estoque";
+    if (!podeMeta) {
+      document.querySelectorAll('input[data-c="meta_dia"]').forEach((el) => { el.disabled = true; });
+    }
+    if (!podeCustos) {
+      document.querySelectorAll(
+        'input[data-c="comissao_ml"], input[data-c="comissao_shopee"], input[data-c="taxa_fixa_shopee"], input[data-c="dias_mes"], select[data-acao="faixa_shopee"]'
+      ).forEach((el) => { el.disabled = true; });
+      document.querySelectorAll('input[data-c^="custos."]').forEach((el) => { el.disabled = true; });
+    }
+    if (!podeEstoque || soLeitura) {
+      document.querySelectorAll(
+        'input[data-c^="tecidos."], input[data-c^="outros."], input[data-c="conv_metros"], input[data-c="conv_largura"]'
+      ).forEach((el) => { el.disabled = true; });
+      document.querySelectorAll("[data-acao='baixa'], [data-acao='linha'], [data-acao='apagar']").forEach((el) => {
+        if (soLeitura || !podeEstoque) el.disabled = true;
+      });
+    }
+    if (soLeitura) {
+      document.querySelectorAll("main input, main select, main textarea, main button.btn-destaque").forEach((el) => {
+        if (el.id === "btn-pdf" || el.id === "btn-pdf-atalho" || el.id === "btn-csv-meta" || el.id === "btn-pdf-precos" || el.id === "btn-pdf-semanal" || el.id === "btn-csv-estoque" || el.id === "btn-csv-custos") return;
+        el.disabled = true;
+      });
+    }
   }
   ligarMeta();
   ligarUsuarios();
+  ligarSimulador();
+  ligarQr();
+  ligarConta();
+  ligarExportacoes();
+  talvezCelebrar();
+  talvezOnboarding();
   document.querySelectorAll("[data-acao]").forEach((el) => {
     const evento = el.tagName === "SELECT" ? "change" : "click";
     el.addEventListener(evento, () => {
@@ -1777,9 +1990,21 @@ function ligar() {
   document.querySelectorAll("input[data-c]").forEach((el) => {
     el.addEventListener("change", () => {
       clearTimeout(espera);
-      espera = setTimeout(() => enviar("salvar").then(() => toast("Números salvos.", "ok")).catch(falha), 250);
+      espera = setTimeout(() => enviar("salvar").then(() => { toast("Números salvos.", "ok"); tocar("ok"); }).catch(falha), 250);
     });
   });
+  const btnSom = document.getElementById("btn-som");
+  if (btnSom && !btnSom.dataset.ligado) {
+    btnSom.dataset.ligado = "1";
+    const atualizarSom = () => { btnSom.textContent = sonsLigados ? "🔊 Sons" : "🔇 Mudo"; };
+    atualizarSom();
+    btnSom.addEventListener("click", async () => {
+      sonsLigados = !sonsLigados;
+      atualizarSom();
+      await api("/auth/prefs", { sons: sonsLigados ? 1 : 0 });
+      if (sonsLigados) tocar("ok");
+    });
+  }
   const baixar = document.getElementById("baixar");
   if (baixar) baixar.addEventListener("click", () => {
     const blob = new Blob([JSON.stringify(coletar(), null, 2)], { type: "application/json" });
@@ -1847,6 +2072,7 @@ function ligarMeta() {
     }
     msg.textContent = "Lançamento salvo.";
     toast("Produção do dia salva.", "ok");
+    tocar("ok");
     await refrescarPagina("Meta diária");
   }
   btn.addEventListener("click", () => salvarLancamento().catch(falha));
@@ -1876,6 +2102,7 @@ function ligarUsuarios() {
     const nome = (document.getElementById("novo-nome").value || "").trim();
     const login = (document.getElementById("novo-login").value || "").trim().toLowerCase();
     const senha = document.getElementById("novo-senha").value || "";
+    const email = (document.getElementById("novo-email")?.value || "").trim();
     const perfil = document.getElementById("novo-perfil").value || "operador";
     if (login.length < 3 || senha.length < 3) {
       const erro = "Login e senha com pelo menos 3 caracteres.";
@@ -1883,7 +2110,7 @@ function ligarUsuarios() {
       toast(erro, "erro");
       return;
     }
-    const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil });
+    const { ok, pacote } = await api("/auth/usuarios", { nome, login, senha, perfil, email });
     const texto = ok ? "Usuário criado." : ((pacote && pacote.erro) || "Não criou.");
     msg.textContent = texto;
     toast(texto, ok ? "ok" : "erro");
@@ -1912,9 +2139,241 @@ function ligarUsuarios() {
       await refrescarPagina("Usuários");
     });
   });
+  document.querySelectorAll(".email-user").forEach((el) => {
+    el.addEventListener("change", async () => {
+      const { ok, pacote } = await api("/auth/usuarios/atualizar", {
+        login: el.dataset.login, email: el.value
+      });
+      const texto = ok ? "E-mail atualizado." : ((pacote && pacote.erro) || "Não atualizou.");
+      if (msgLista) msgLista.textContent = texto;
+      toast(texto, ok ? "ok" : "erro");
+    });
+  });
+}
+function moedaBR(n) {
+  if (n == null || Number.isNaN(n)) return "—";
+  return n.toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
+}
+function precoVenda(custo, margem, comissao, taxa) {
+  if (custo == null || Number.isNaN(custo) || custo < 0) return null;
+  const m = Number(margem||0)/100, c = Number(comissao||0)/100, t = Number(taxa||0);
+  const den = 1 - m - c;
+  if (den <= 0) return null;
+  return (custo + t) / den;
+}
+function ligarSimulador() {
+  const custoEl = document.getElementById("sim-custo");
+  if (!custoEl) return;
+  const custoRaw = custoEl.dataset.custo;
+  const custo = custoRaw === "" ? null : Number(custoRaw);
+  const recalc = () => {
+    const margem = Number(document.getElementById("sim-margem").value||0);
+    const ml = Number(document.getElementById("sim-ml").value||0);
+    const sh = Number(document.getElementById("sim-shopee").value||0);
+    const taxa = Number(document.getElementById("sim-taxa").value||0);
+    const pMl = precoVenda(custo, margem, ml, 0);
+    const pSh = precoVenda(custo, margem, sh, taxa);
+    const pVd = precoVenda(custo, margem, 0, 0);
+    document.getElementById("sim-preco-ml").textContent = moedaBR(pMl);
+    document.getElementById("sim-preco-sh").textContent = moedaBR(pSh);
+    document.getElementById("sim-preco-vd").textContent = moedaBR(pVd);
+    document.getElementById("sim-det-ml").textContent = pMl == null ? "Margem+comissão inválidas" : "Preço sugerido ao vivo";
+    document.getElementById("sim-det-sh").textContent = pSh == null ? "Margem+comissão inválidas" : "Com taxa fixa";
+    document.getElementById("sim-det-vd").textContent = pVd == null ? "Margem inválida" : "Sem comissão";
+  };
+  ["sim-margem","sim-ml","sim-shopee","sim-taxa"].forEach((id) => {
+    document.getElementById(id).addEventListener("input", recalc);
+  });
+  recalc();
+  const pdf = document.getElementById("btn-pdf-precos");
+  if (pdf) pdf.addEventListener("click", async () => {
+    const r = await fetch("/pdf/precos", { method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:"{}" });
+    if (!r.ok) { toast("Não gerei o PDF de preços.", "erro"); return; }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href=url; a.download="punx-precos.pdf"; a.click();
+    URL.revokeObjectURL(url);
+    toast("PDF de preços baixado.", "ok");
+  });
+}
+async function baixaQr(codigo, qtd) {
+  const { ok, pacote } = await api("/estoque/qr", { codigo, quantidade: qtd || 1 });
+  const msg = document.getElementById("msg-qr");
+  if (!ok) {
+    const erro = (pacote && pacote.erro) || "Não dei baixa.";
+    if (msg) msg.textContent = erro;
+    toast(erro, "erro");
+    return;
+  }
+  if (msg) msg.textContent = pacote.aviso || "Baixa ok.";
+  toast(pacote.aviso || "Baixa ok.", "ok");
+  tocar("ok");
+  await refrescarPagina("Baixa QR");
+}
+function ligarQr() {
+  const btn = document.getElementById("btn-qr-baixa");
+  if (!btn) return;
+  btn.addEventListener("click", () => {
+    const codigo = document.getElementById("qr-codigo").value;
+    const qtd = Number(document.getElementById("qr-qtd").value || 1);
+    baixaQr(codigo, qtd).catch(falha);
+  });
+  document.querySelectorAll(".btn-baixa-qr").forEach((el) => {
+    el.addEventListener("click", () => baixaQr(el.dataset.codigo, 1).catch(falha));
+  });
+  const cam = document.getElementById("btn-qr-cam");
+  const video = document.getElementById("qr-video");
+  if (cam && video && navigator.mediaDevices) {
+    cam.addEventListener("click", async () => {
+      try {
+        const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" }, audio: false });
+        video.srcObject = stream;
+        video.style.display = "block";
+        await video.play();
+        if (!("BarcodeDetector" in window)) {
+          toast("Seu navegador não lê QR pela câmera. Digite o código.", "erro");
+          return;
+        }
+        const detector = new BarcodeDetector({ formats: ["qr_code"] });
+        const loop = async () => {
+          if (video.style.display === "none") return;
+          try {
+            const codes = await detector.detect(video);
+            if (codes && codes[0] && codes[0].rawValue) {
+              document.getElementById("qr-codigo").value = codes[0].rawValue;
+              stream.getTracks().forEach((t) => t.stop());
+              video.style.display = "none";
+              await baixaQr(codes[0].rawValue, Number(document.getElementById("qr-qtd").value || 1));
+              return;
+            }
+          } catch (e) {}
+          requestAnimationFrame(loop);
+        };
+        requestAnimationFrame(loop);
+      } catch (e) {
+        toast("Não abri a câmera. Digite o código.", "erro");
+      }
+    });
+  }
+}
+function ligarConta() {
+  const emailBtn = document.getElementById("btn-salvar-email");
+  if (emailBtn) emailBtn.addEventListener("click", async () => {
+    const email = document.getElementById("conta-email").value || "";
+    const { ok, pacote } = await api("/auth/meus-dados", { email });
+    const msg = document.getElementById("msg-email");
+    const texto = ok ? "E-mail salvo." : ((pacote && pacote.erro) || "Não salvei.");
+    if (msg) msg.textContent = texto;
+    toast(texto, ok ? "ok" : "erro");
+    if (ok && contaAtual) contaAtual.email = email;
+  });
+  const senhaBtn = document.getElementById("btn-trocar-senha");
+  if (senhaBtn) senhaBtn.addEventListener("click", async () => {
+    const senha_atual = document.getElementById("senha-atual").value || "";
+    const senha_nova = document.getElementById("senha-nova").value || "";
+    const senha_nova2 = document.getElementById("senha-nova2").value || "";
+    const { ok, pacote } = await api("/auth/senha", { senha_atual, senha_nova, senha_nova2 });
+    const msg = document.getElementById("msg-senha");
+    const texto = ok ? "Senha atualizada." : ((pacote && pacote.erro) || "Não troquei.");
+    if (msg) msg.textContent = texto;
+    toast(texto, ok ? "ok" : "erro");
+    if (ok) {
+      document.getElementById("senha-atual").value = "";
+      document.getElementById("senha-nova").value = "";
+      document.getElementById("senha-nova2").value = "";
+    }
+  });
+  const chk = document.getElementById("chk-sons");
+  if (chk) chk.addEventListener("change", async () => {
+    sonsLigados = !!chk.checked;
+    await api("/auth/prefs", { sons: sonsLigados ? 1 : 0 });
+    const btnSom = document.getElementById("btn-som");
+    if (btnSom) btnSom.textContent = sonsLigados ? "🔊 Sons" : "🔇 Mudo";
+  });
+}
+function ligarExportacoes() {
+  const meta = document.getElementById("btn-csv-meta");
+  if (meta) meta.addEventListener("click", () => { window.location.href = "/export/csv?tipo=meta"; });
+  const pdf = document.getElementById("btn-pdf-semanal");
+  if (pdf) pdf.addEventListener("click", async () => {
+    const r = await fetch("/pdf/semanal", { method:"POST", credentials:"same-origin", headers:{"Content-Type":"application/json"}, body:"{}" });
+    if (!r.ok) { toast("Não gerei o PDF semanal.", "erro"); return; }
+    const blob = await r.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement("a"); a.href=url; a.download="punx-producao-semanal.pdf"; a.click();
+    URL.revokeObjectURL(url);
+    toast("PDF semanal baixado.", "ok");
+  });
+  const h1 = document.querySelector("main h1");
+  const titulo = (h1 && h1.textContent) || "";
+  if (/Estoque/i.test(titulo) && !document.getElementById("btn-csv-estoque")) {
+    const b = document.createElement("button");
+    b.id = "btn-csv-estoque"; b.type="button"; b.innerHTML = "<i data-lucide='sheet'></i> CSV estoque";
+    b.addEventListener("click", () => { window.location.href = "/export/csv?tipo=estoque"; });
+    const topo = document.querySelector(".topo-tela");
+    if (topo) { topo.appendChild(b); icones(); }
+  }
+  if (/Custos/i.test(titulo) && !document.getElementById("btn-csv-custos")) {
+    const b = document.createElement("button");
+    b.id = "btn-csv-custos"; b.type="button"; b.innerHTML = "<i data-lucide='sheet'></i> CSV custos";
+    b.addEventListener("click", () => { window.location.href = "/export/csv?tipo=custos"; });
+    const topo = document.querySelector(".topo-tela");
+    if (topo) { topo.appendChild(b); icones(); }
+  }
+}
+function talvezCelebrar() {
+  const cele = document.getElementById("celebracao-meta");
+  if (!cele || cele.dataset.bateu !== "1") return;
+  cele.hidden = false;
+  const chave = "punx-meta-" + (new Date()).toISOString().slice(0,10);
+  if (sessionStorage.getItem(chave)) return;
+  sessionStorage.setItem(chave, "1");
+  confete();
+  tocar("meta");
+  toast("Meta do dia batida!", "ok");
+}
+function talvezOnboarding() {
+  const prefs = prefsLocais();
+  if (prefs.onboarding_ok) return;
+  if (!contaAtual) return;
+  const box = document.getElementById("onboarding");
+  if (!box || box.dataset.ativo) return;
+  box.dataset.ativo = "1";
+  box.hidden = false;
+  const passos = [
+    { seta: "↓", titulo: "1 · Meta diária", texto: "Lance quantas caneleiras saíram hoje e veja se bateu a meta." },
+    { seta: "↓", titulo: "2 · Estoque / QR", texto: "Atualize materiais ou use Baixa QR no celular para descontar rápido." },
+    { seta: "↓", titulo: "3 · Simulador e TV", texto: "Simule preços, exporte CSV/PDF e abra o Dashboard TV na parede." }
+  ];
+  let i = 0;
+  const pintar = () => {
+    const p = passos[i];
+    box.innerHTML = `<div class="passo"><div class="seta">${p.seta}</div><h3>${p.titulo}</h3><p>${p.texto}</p>
+      <div class="botoes"><button type="button" class="btn-destaque" id="ob-next">${i===passos.length-1?"Começar":"Próximo"}</button>
+      <button type="button" id="ob-skip">Pular</button></div></div>`;
+    document.getElementById("ob-next").onclick = async () => {
+      if (i < passos.length - 1) { i++; pintar(); return; }
+      box.hidden = true;
+      await api("/auth/prefs", { onboarding_ok: 1 });
+    };
+    document.getElementById("ob-skip").onclick = async () => {
+      box.hidden = true;
+      await api("/auth/prefs", { onboarding_ok: 1 });
+    };
+  };
+  pintar();
+}
+function registrarPwa() {
+  if (!("serviceWorker" in navigator)) return;
+  navigator.serviceWorker.register("/sw.js").catch(() => {});
 }
 document.addEventListener("DOMContentLoaded", async () => {
   icones();
+  registrarPwa();
+  const prefs = prefsLocais();
+  sonsLigados = prefs.sons !== 0;
+  const btnSom = document.getElementById("btn-som");
+  if (btnSom) btnSom.textContent = sonsLigados ? "🔊 Sons" : "🔇 Mudo";
   const { ok, pacote } = await api("/auth/me", {});
   if (ok && pacote && pacote.usuario) {
     contaAtual = pacote.usuario;
@@ -1931,25 +2390,31 @@ def documento() -> str:
     return (
         "<!DOCTYPE html><html lang='pt-BR'><head><meta charset='utf-8'>"
         "<meta name='viewport' content='width=device-width, initial-scale=1, viewport-fit=cover'>"
+        "<meta name='theme-color' content='#C8102E'>"
+        "<meta name='apple-mobile-web-app-capable' content='yes'>"
+        "<link rel='manifest' href='/assets/manifest.webmanifest'>"
+        "<link rel='apple-touch-icon' href='/assets/icon-192.png'>"
         "<title>PUNX FIGHT · Caneleiras</title>"
         "<script src='/assets/lucide.min.js' "
         "integrity='sha384-hJnF5AwidE18GSWTAGHv3ByzzvfNZ1Tcx5y1UUV3WkauuMCEzBJBMSwSt/PUPXnM' "
         "crossorigin='anonymous'></script>"
         "<style>"
         + ESTILO
-        + "</style></head><body>"
+        + "</style></head><body class='tema-ringue'>"
         "<header class='faixa'>"
         "<div class='faixa-marca'>"
         "<img src='/assets/logo.jpg' alt='PUNX FIGHT'>"
         "<div><strong>PUNX FIGHT</strong>"
         "<span>Caneleiras · estoque, custos e preço</span></div></div>"
         "<div class='lado'>"
+        "<button type='button' class='btn-som' id='btn-som' title='Sons'>🔊 Sons</button>"
         "<span class='chip-salvo' id='chip-salvo'>Pronto</span>"
         "<span>1 caneleira = 1 perna 50 cm × 45 cm · 1 par = 2 pernas</span>"
         "</div></header>"
         "<p id='falha' class='erro aviso' hidden>Não consegui concluir esta conta. Confira os números e tente de novo.</p>"
         "<div id='porta'></div>"
         "<div id='toasts' aria-live='polite'></div>"
+        "<div id='onboarding' hidden></div>"
         f"<script>{ROTEIRO}</script></body></html>"
     )
 
@@ -2072,7 +2537,13 @@ async def auth_usuarios(request: Request):
     if erro:
         return erro
     perfil = str(bruto.get("perfil") or "operador").strip().casefold()
-    msg = persistencia.criar_usuario(bruto.get("login"), bruto.get("nome"), bruto.get("senha"), perfil)
+    msg = persistencia.criar_usuario(
+        bruto.get("login"),
+        bruto.get("nome"),
+        bruto.get("senha"),
+        perfil,
+        bruto.get("email") or "",
+    )
     if msg:
         return JSONResponse({"erro": msg}, status_code=400)
     return JSONResponse({"ok": True})
@@ -2100,6 +2571,7 @@ async def auth_usuarios_atualizar(request: Request):
         perfil=bruto.get("perfil"),
         ativo=ativo,
         nome=bruto.get("nome"),
+        email=bruto.get("email"),
         quem=user.get("login"),
     )
     if msg:
@@ -2113,6 +2585,8 @@ async def producao_lancar(request: Request):
     user = _usuario(request)
     if not user:
         return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if not papeis.pode_producao(user["perfil"]):
+        return JSONResponse({"erro": "Seu perfil não lança produção."}, status_code=403)
     bruto, erro = await _ler_json(request)
     if erro:
         return erro
@@ -2126,7 +2600,7 @@ async def producao_lancar(request: Request):
     if msg:
         return JSONResponse({"erro": msg}, status_code=400)
     est = persistencia.ler_estado()
-    if user["perfil"] == "admin" and bruto.get("meta_dia") is not None:
+    if papeis.pode_meta(user["perfil"]) and bruto.get("meta_dia") is not None:
         try:
             est["meta_dia"] = max(0, min(100000, int(round(float(bruto.get("meta_dia"))))))
         except (TypeError, ValueError):
@@ -2148,6 +2622,8 @@ async def producao_apagar(request: Request):
     user = _usuario(request)
     if not user:
         return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if not papeis.pode_producao(user["perfil"]):
+        return JSONResponse({"erro": "Seu perfil não apaga lançamentos."}, status_code=403)
     bruto, erro = await _ler_json(request)
     if erro:
         return erro
@@ -2164,20 +2640,31 @@ async def producao_apagar(request: Request):
 
 
 def _aplicar_papel(est: dict, user: dict, atual: dict) -> dict:
-    if user["perfil"] == "admin":
-        return est
-    # Operador não altera taxas, custos fixos nem a meta.
-    for chave in (
-        "comissao_ml",
-        "comissao_shopee",
-        "taxa_fixa_shopee",
-        "faixa_shopee",
-        "dias_mes",
-        "custos",
-        "meta_dia",
-    ):
-        est[chave] = atual[chave]
-    return est
+    return papeis.aplicar_leitura(est, user, atual)
+
+
+def _alertas_estoque_email(est: dict) -> None:
+    baixos = []
+    for nome, pecas, _ in modelo.capacidades(est):
+        if pecas is not None and pecas <= 2:
+            chave = f"baixo:{nome}:{int(pecas)}"
+            if persistencia.alerta_ja_enviado(chave, horas=24):
+                continue
+            baixos.append((chave, nome, pecas))
+    if not baixos:
+        return
+    destinos = persistencia.emails_alerta()
+    if not destinos:
+        return
+    linhas = "\n".join(f"- {n}: {formato.inteiro(p)} peç. possíveis" for _, n, p in baixos)
+    ok, _msg = emailer.enviar(
+        destinos,
+        "PUNX · estoque baixo",
+        "Materiais com estoque baixo na fábrica:\n\n" + linhas + "\n\nAbra o painel e reponha.",
+    )
+    if ok:
+        for chave, nome, pecas in baixos:
+            persistencia.registrar_alerta(chave, nome, f"{pecas} peç.")
 
 
 async def calcular(request: Request):
@@ -2191,22 +2678,41 @@ async def calcular(request: Request):
         return erro
     try:
         atual = persistencia.ler_estado()
-        if bruto.get("usar_servidor"):
-            est = atual
+        if not papeis.pode_escrever(user["perfil"]) and not bruto.get("usar_servidor"):
+            # Visualização só muda de página.
+            est = dict(atual)
+            if str(bruto.get("acao") or "") == "pagina":
+                pagina = str(bruto.get("extra") or "")
+                if pagina in papeis.paginas_de(user["perfil"]):
+                    est["pagina"] = pagina
+            avisos = []
         else:
-            est = modelo.normalizar(bruto.get("estado"))
-            est = _aplicar_papel(est, user, atual)
-        if user["perfil"] != "admin" and str(bruto.get("acao") or "") in {"limpar"} and str(bruto.get("extra") or "") == "custos":
-            est = atual
-        avisos = modelo.aplicar(est, str(bruto.get("acao") or "salvar"), bruto.get("extra"))
-        est = modelo.normalizar(est)
-        est = _aplicar_papel(est, user, atual if user["perfil"] != "admin" else est)
-        if est.get("pagina") == "Usuários" and user.get("perfil") != "admin":
+            if bruto.get("usar_servidor"):
+                est = atual
+            else:
+                est = modelo.normalizar(bruto.get("estado"))
+                est = _aplicar_papel(est, user, atual)
+            if (not papeis.pode_custos_taxas(user["perfil"])) and str(bruto.get("acao") or "") in {"limpar"} and str(bruto.get("extra") or "") == "custos":
+                est = atual
+            if not papeis.pode_estoque_escrever(user["perfil"]) and str(bruto.get("acao") or "") == "baixa":
+                est = atual
+            avisos = modelo.aplicar(est, str(bruto.get("acao") or "salvar"), bruto.get("extra"))
+            est = modelo.normalizar(est)
+            est = _aplicar_papel(est, user, atual if user["perfil"] == "admin" else atual)
+        if est.get("pagina") not in papeis.paginas_de(user["perfil"]):
             est["pagina"] = "Gestão"
-        persistencia.salvar_estado(est)
+        if papeis.pode_escrever(user["perfil"]):
+            persistencia.salvar_estado(est)
+            try:
+                _alertas_estoque_email(est)
+            except Exception:
+                pass
     except Exception:
         return PlainTextResponse("Não consegui concluir esta conta.", status_code=400)
-    return JSONResponse({"html": miolo(est, avisos, user), "estado": est, "usuario": user})
+    prefs = persistencia.preferencias(user.get("login") or "")
+    return JSONResponse(
+        {"html": miolo(est, avisos, user), "estado": est, "usuario": user, "prefs": prefs}
+    )
 
 
 
@@ -2244,11 +2750,187 @@ async def saude(request: Request):
 # Não inicia o SQLite na importação: em alguns hosts o disco do app é só leitura.
 # A pasta gravável (ou /tmp) é escolhida na primeira requisição.
 
+async def auth_senha(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    if (bruto.get("senha_nova") or "") != (bruto.get("senha_nova2") or ""):
+        return JSONResponse({"erro": "A confirmação da senha não confere."}, status_code=400)
+    msg = persistencia.trocar_senha(user["login"], bruto.get("senha_atual"), bruto.get("senha_nova"))
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True})
+
+
+async def auth_meus_dados(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    msg = persistencia.atualizar_usuario(user["login"], email=bruto.get("email"), quem=user["login"])
+    if msg:
+        return JSONResponse({"erro": msg}, status_code=400)
+    return JSONResponse({"ok": True, "email": (bruto.get("email") or "").strip()})
+
+
+async def auth_prefs(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    persistencia.salvar_preferencias(
+        user["login"],
+        sons=bruto.get("sons"),
+        onboarding_ok=bruto.get("onboarding_ok"),
+    )
+    return JSONResponse({"ok": True, "prefs": persistencia.preferencias(user["login"])})
+
+
+async def estoque_qr(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    if not papeis.pode_estoque_escrever(user["perfil"]):
+        return JSONResponse({"erro": "Seu perfil não dá baixa no estoque."}, status_code=403)
+    bruto, erro = await _ler_json(request)
+    if erro:
+        return erro
+    est = persistencia.ler_estado()
+    err, ok_msg = telas_extra.mensagem_baixa_qr(est, bruto.get("codigo") or "", bruto.get("quantidade") or 1)
+    if err:
+        return JSONResponse({"erro": err}, status_code=400)
+    est["pagina"] = "Baixa QR"
+    persistencia.salvar_estado(est)
+    try:
+        _alertas_estoque_email(est)
+    except Exception:
+        pass
+    return JSONResponse({"ok": True, "aviso": ok_msg})
+
+
+async def export_csv(request: Request):
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    tipo = (request.query_params.get("tipo") or "meta").strip().casefold()
+    est = persistencia.ler_estado()
+    if tipo == "estoque":
+        corpo = exportacoes.csv_estoque(est)
+    elif tipo == "custos":
+        corpo = exportacoes.csv_custos(est)
+    else:
+        corpo = exportacoes.csv_meta(persistencia.listar_producao(366), int(est.get("meta_dia") or 0))
+        tipo = "meta"
+    nome = exportacoes.nome_arquivo(tipo)
+    return Response(
+        corpo.encode("utf-8"),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="{nome}"'},
+    )
+
+
+async def pdf_precos(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    est = persistencia.ler_estado()
+    conteudo = pdfrel.montar_precos(est, user.get("nome") or user.get("login") or "usuário")
+    return Response(
+        conteudo,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="punx-precos.pdf"'},
+    )
+
+
+async def pdf_semanal(request: Request):
+    if not _escrita_permitida(request):
+        return PlainTextResponse("Pedido recusado.", status_code=403)
+    user = _usuario(request)
+    if not user:
+        return JSONResponse({"erro": "Faça login."}, status_code=401)
+    hoje = hoje_local()
+    inicio = hoje - timedelta(days=hoje.weekday())
+    fim = inicio + timedelta(days=6)
+    mapa = {x["dia"]: x for x in persistencia.listar_producao(21)}
+    lancamentos = []
+    d = inicio
+    while d <= fim:
+        item = mapa.get(d.isoformat())
+        if item:
+            lancamentos.append(item)
+        d += timedelta(days=1)
+    est = persistencia.ler_estado()
+    titulo = f"Semana {inicio.strftime('%d/%m')}–{fim.strftime('%d/%m/%Y')}"
+    conteudo = pdfrel.montar_semanal(
+        lancamentos,
+        int(est.get("meta_dia") or 0),
+        user.get("nome") or user.get("login") or "usuário",
+        titulo,
+    )
+    return Response(
+        conteudo,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'attachment; filename="punx-producao-semanal.pdf"'},
+    )
+
+
+async def dashboard_tv(request: Request):
+    user = _usuario(request)
+    if not user:
+        return HTMLResponse(
+            "<!DOCTYPE html><html lang='pt-BR'><body style='font-family:sans-serif;padding:40px'>"
+            "<h1>PUNX TV</h1><p>Faça login no painel e abra esta página de novo.</p>"
+            "<p><a href='/'>Ir para o login</a></p></body></html>",
+            status_code=401,
+        )
+    est = persistencia.ler_estado()
+    meta = int(est.get("meta_dia") or 0)
+    prev = telas_extra.previsao_mes(meta)
+    alertas = []
+    for nome, pecas, _ in modelo.capacidades(est):
+        if pecas is not None and pecas <= 2:
+            alertas.append(f"Estoque baixo: {nome} ({formato.inteiro(pecas)} peç.)")
+    return HTMLResponse(telas_extra.html_tv(est, meta, prev, alertas))
+
+
+async def service_worker(_request: Request):
+    caminho = ASSETS / "sw.js"
+    if not caminho.is_file():
+        return PlainTextResponse("// sw ausente", status_code=404)
+    return Response(
+        caminho.read_text(encoding="utf-8"),
+        media_type="application/javascript",
+        headers={"Cache-Control": "no-cache", "Service-Worker-Allowed": "/"},
+    )
+
+
 app = Starlette(
     routes=[
         Route("/", inicio),
         Route("/calcular", calcular, methods=["POST"]),
         Route("/pdf", gerar_pdf, methods=["POST"]),
+        Route("/pdf/precos", pdf_precos, methods=["POST"]),
+        Route("/pdf/semanal", pdf_semanal, methods=["POST"]),
+        Route("/export/csv", export_csv, methods=["GET"]),
+        Route("/tv", dashboard_tv),
+        Route("/sw.js", service_worker),
         Route("/auth/status", auth_status, methods=["POST"]),
         Route("/auth/me", auth_me, methods=["POST"]),
         Route("/auth/setup", auth_setup, methods=["POST"]),
@@ -2256,8 +2938,12 @@ app = Starlette(
         Route("/auth/logout", auth_logout, methods=["POST"]),
         Route("/auth/usuarios", auth_usuarios, methods=["POST"]),
         Route("/auth/usuarios/atualizar", auth_usuarios_atualizar, methods=["POST"]),
+        Route("/auth/senha", auth_senha, methods=["POST"]),
+        Route("/auth/meus-dados", auth_meus_dados, methods=["POST"]),
+        Route("/auth/prefs", auth_prefs, methods=["POST"]),
         Route("/producao/lancar", producao_lancar, methods=["POST"]),
         Route("/producao/apagar", producao_apagar, methods=["POST"]),
+        Route("/estoque/qr", estoque_qr, methods=["POST"]),
         Route("/saude", saude),
         Mount("/assets", StaticFiles(directory=str(ASSETS)), name="assets"),
     ]

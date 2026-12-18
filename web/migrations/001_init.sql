@@ -4,8 +4,9 @@ CREATE TABLE IF NOT EXISTS usuarios (
     nome TEXT NOT NULL,
     senha_hash TEXT NOT NULL,
     salt TEXT NOT NULL,
-    perfil TEXT NOT NULL CHECK (perfil IN ('admin', 'operador')),
+    perfil TEXT NOT NULL,
     ativo INTEGER NOT NULL DEFAULT 1,
+    email TEXT NOT NULL DEFAULT '',
     criado_em DOUBLE PRECISION NOT NULL
 );
 
@@ -27,4 +28,18 @@ CREATE TABLE IF NOT EXISTS producao_diaria (
     observacao TEXT NOT NULL DEFAULT '',
     login TEXT NOT NULL,
     atualizado_em DOUBLE PRECISION NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS preferencias (
+    login TEXT PRIMARY KEY,
+    sons INTEGER NOT NULL DEFAULT 1,
+    onboarding_ok INTEGER NOT NULL DEFAULT 0,
+    atualizado_em DOUBLE PRECISION NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS alertas_estoque (
+    chave TEXT PRIMARY KEY,
+    material TEXT NOT NULL,
+    enviado_em DOUBLE PRECISION NOT NULL,
+    detalhe TEXT NOT NULL DEFAULT ''
 );

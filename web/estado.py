@@ -11,11 +11,14 @@ import formato
 PAGINAS = (
     "Gestão",
     "Meta diária",
+    "Simulador",
     "Custos fixos",
     "Mercado Livre",
     "Shopee",
     "Painel",
     "Estoque",
+    "Baixa QR",
+    "Minha conta",
     "Usuários",
 )
 

@@ -16,12 +16,14 @@ import time
 from pathlib import Path
 
 import estado as modelo
+import perfis as papeis
 
 RAIZ = Path(__file__).resolve().parent
 ITERACOES = 100_000
 SESSAO_HORAS = 24 * 14
 _DATA: Path | None = None
 _PG = None
+PERFIS_OK = set(papeis.PERFIS)
 
 
 def _database_url() -> str:
@@ -189,8 +191,9 @@ def iniciar() -> None:
                 nome TEXT NOT NULL,
                 senha_hash TEXT NOT NULL,
                 salt TEXT NOT NULL,
-                perfil TEXT NOT NULL CHECK (perfil IN ('admin', 'operador')),
+                perfil TEXT NOT NULL,
                 ativo INTEGER NOT NULL DEFAULT 1,
+                email TEXT NOT NULL DEFAULT '',
                 criado_em DOUBLE PRECISION NOT NULL
             );
             CREATE TABLE IF NOT EXISTS sessoes (
@@ -210,6 +213,18 @@ def iniciar() -> None:
                 login TEXT NOT NULL,
                 atualizado_em DOUBLE PRECISION NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS preferencias (
+                login TEXT PRIMARY KEY,
+                sons INTEGER NOT NULL DEFAULT 1,
+                onboarding_ok INTEGER NOT NULL DEFAULT 0,
+                atualizado_em DOUBLE PRECISION NOT NULL
+            );
+            CREATE TABLE IF NOT EXISTS alertas_estoque (
+                chave TEXT PRIMARY KEY,
+                material TEXT NOT NULL,
+                enviado_em DOUBLE PRECISION NOT NULL,
+                detalhe TEXT NOT NULL DEFAULT ''
+            );
             """
     with conectar() as con:
         if usa_postgres():
@@ -219,6 +234,7 @@ def iniciar() -> None:
                     con.execute(pedaco)
         else:
             con.executescript(schema)
+        _migrar_colunas(con)
         row = con.execute("SELECT id FROM painel WHERE id = 1").fetchone()
         if row is None:
             est = modelo.estado_inicial()
@@ -227,6 +243,70 @@ def iniciar() -> None:
                 (json.dumps(est, ensure_ascii=False), time.time()),
             )
         con.commit()
+
+
+def _colunas(con, tabela: str) -> set[str]:
+    if usa_postgres():
+        rows = con.execute(
+            "SELECT column_name AS c FROM information_schema.columns WHERE table_name = ?",
+            (tabela,),
+        ).fetchall()
+        return {(r["c"] if isinstance(r, dict) else r[0]) for r in rows}
+    rows = con.execute(f"PRAGMA table_info({tabela})").fetchall()
+    return {(r["name"] if isinstance(r, dict) else r[1]) for r in rows}
+
+
+def _migrar_colunas(con) -> None:
+    cols = _colunas(con, "usuarios")
+    if "email" not in cols:
+        try:
+            con.execute("ALTER TABLE usuarios ADD COLUMN email TEXT NOT NULL DEFAULT ''")
+        except Exception:
+            pass
+        cols = _colunas(con, "usuarios")
+    # SQLite antigo com CHECK (admin, operador): recria tabela sem CHECK.
+    if not usa_postgres():
+        row = con.execute(
+            "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'usuarios'"
+        ).fetchone()
+        ddl = (row["sql"] if isinstance(row, dict) else (row[0] if row else "")) or ""
+        if "CHECK" in ddl.upper() and "operador" in ddl:
+            _recriar_usuarios_sqlite(con)
+
+
+def _recriar_usuarios_sqlite(con) -> None:
+    con.execute(
+        """
+        CREATE TABLE IF NOT EXISTS usuarios_novo (
+            login TEXT PRIMARY KEY,
+            nome TEXT NOT NULL,
+            senha_hash TEXT NOT NULL,
+            salt TEXT NOT NULL,
+            perfil TEXT NOT NULL,
+            ativo INTEGER NOT NULL DEFAULT 1,
+            email TEXT NOT NULL DEFAULT '',
+            criado_em DOUBLE PRECISION NOT NULL
+        )
+        """
+    )
+    cols = _colunas(con, "usuarios")
+    tem_email = "email" in cols
+    if tem_email:
+        con.execute(
+            """
+            INSERT OR IGNORE INTO usuarios_novo (login, nome, senha_hash, salt, perfil, ativo, email, criado_em)
+            SELECT login, nome, senha_hash, salt, perfil, ativo, COALESCE(email, ''), criado_em FROM usuarios
+            """
+        )
+    else:
+        con.execute(
+            """
+            INSERT OR IGNORE INTO usuarios_novo (login, nome, senha_hash, salt, perfil, ativo, email, criado_em)
+            SELECT login, nome, senha_hash, salt, perfil, ativo, '', criado_em FROM usuarios
+            """
+        )
+    con.execute("DROP TABLE usuarios")
+    con.execute("ALTER TABLE usuarios_novo RENAME TO usuarios")
 
 
 def hash_senha(senha: str, salt_hex: str | None = None) -> tuple[str, str]:
@@ -246,9 +326,14 @@ def tem_usuarios() -> bool:
     return int(row["n"] if isinstance(row, dict) else row[0]) > 0
 
 
-def criar_admin(login: str, nome: str, senha: str) -> str | None:
+def _email_limpo(email: str | None) -> str:
+    return (email or "").strip()[:120]
+
+
+def criar_admin(login: str, nome: str, senha: str, email: str = "") -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
+    email = _email_limpo(email)
     if len(login) < 3 or not nome:
         return "Informe nome e login com pelo menos 3 caracteres."
     if len(senha or "") < 3:
@@ -266,8 +351,8 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
             return "Já existe administrador. Entre com seu usuário."
         try:
             con.execute(
-                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, 'admin', 1, ?)",
-                (login, nome, digest, salt, time.time()),
+                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, email, criado_em) VALUES (?, ?, ?, ?, 'admin', 1, ?, ?)",
+                (login, nome, digest, salt, email, time.time()),
             )
             con.commit()
         except Exception:
@@ -276,16 +361,19 @@ def criar_admin(login: str, nome: str, senha: str) -> str | None:
     return None
 
 
-def criar_operador(login: str, nome: str, senha: str) -> str | None:
-    return criar_usuario(login, nome, senha, "operador")
+def criar_operador(login: str, nome: str, senha: str, email: str = "") -> str | None:
+    return criar_usuario(login, nome, senha, "operador", email)
 
 
-def criar_usuario(login: str, nome: str, senha: str, perfil: str = "operador") -> str | None:
+def criar_usuario(
+    login: str, nome: str, senha: str, perfil: str = "operador", email: str = ""
+) -> str | None:
     login = (login or "").strip().casefold()[:40]
     nome = (nome or "").strip()[:80]
+    email = _email_limpo(email)
     perfil = (perfil or "operador").strip().casefold()
-    if perfil not in {"admin", "operador"}:
-        return "Perfil inválido. Use admin ou operador."
+    if perfil not in PERFIS_OK:
+        return "Perfil inválido."
     if len(login) < 3 or not nome:
         return "Informe nome e login com pelo menos 3 caracteres."
     if len(senha or "") < 3:
@@ -294,8 +382,8 @@ def criar_usuario(login: str, nome: str, senha: str, perfil: str = "operador") -
     try:
         with conectar() as con:
             con.execute(
-                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, criado_em) VALUES (?, ?, ?, ?, ?, 1, ?)",
-                (login, nome, digest, salt, perfil, time.time()),
+                "INSERT INTO usuarios (login, nome, senha_hash, salt, perfil, ativo, email, criado_em) VALUES (?, ?, ?, ?, ?, 1, ?, ?)",
+                (login, nome, digest, salt, perfil, email, time.time()),
             )
             con.commit()
     except Exception:
@@ -304,11 +392,17 @@ def criar_usuario(login: str, nome: str, senha: str, perfil: str = "operador") -
 
 
 def _row_usuario(row) -> dict:
+    email = ""
+    try:
+        email = row["email"] or ""
+    except Exception:
+        email = ""
     return {
         "login": row["login"],
         "nome": row["nome"],
         "perfil": row["perfil"],
         "ativo": int(row["ativo"]),
+        "email": email,
         "criado_em": float(row["criado_em"]),
     }
 
@@ -316,9 +410,22 @@ def _row_usuario(row) -> dict:
 def listar_usuarios() -> list[dict]:
     with conectar() as con:
         rows = con.execute(
-            "SELECT login, nome, perfil, ativo, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
+            "SELECT login, nome, perfil, ativo, email, criado_em FROM usuarios ORDER BY criado_em ASC, login ASC"
         ).fetchall()
     return [_row_usuario(row) for row in rows]
+
+
+def emails_alerta() -> list[str]:
+    with conectar() as con:
+        rows = con.execute(
+            "SELECT email FROM usuarios WHERE ativo = 1 AND email IS NOT NULL AND email <> ''"
+        ).fetchall()
+    saida = []
+    for row in rows:
+        mail = (row["email"] if isinstance(row, dict) else row[0]) or ""
+        if "@" in mail:
+            saida.append(mail.strip())
+    return saida
 
 
 def contar_admins_ativos(exceto: str | None = None) -> int:
@@ -341,6 +448,7 @@ def atualizar_usuario(
     perfil: str | None = None,
     ativo: int | None = None,
     nome: str | None = None,
+    email: str | None = None,
     quem: str | None = None,
 ) -> str | None:
     login = (login or "").strip().casefold()[:40]
@@ -351,13 +459,17 @@ def atualizar_usuario(
         if row is None:
             return "Usuário não encontrado."
         novo_perfil = row["perfil"] if perfil is None else str(perfil).strip().casefold()
-        if novo_perfil not in {"admin", "operador"}:
-            return "Perfil inválido. Use admin ou operador."
+        if novo_perfil not in PERFIS_OK:
+            return "Perfil inválido."
         novo_ativo = int(row["ativo"] if ativo is None else (1 if int(ativo) else 0))
         novo_nome = row["nome"] if nome is None else (nome or "").strip()[:80]
+        try:
+            email_atual = row["email"] or ""
+        except Exception:
+            email_atual = ""
+        novo_email = email_atual if email is None else _email_limpo(email)
         if not novo_nome:
             return "Informe o nome."
-        # Não deixar a fábrica sem administrador ativo.
         era_admin_ativo = row["perfil"] == "admin" and int(row["ativo"]) == 1
         fica_admin_ativo = novo_perfil == "admin" and novo_ativo == 1
         if era_admin_ativo and not fica_admin_ativo:
@@ -370,13 +482,89 @@ def atualizar_usuario(
         if quem and quem == login and novo_ativo == 0:
             return "Você não pode desativar a própria conta."
         con.execute(
-            "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ? WHERE login = ?",
-            (novo_nome, novo_perfil, novo_ativo, login),
+            "UPDATE usuarios SET nome = ?, perfil = ?, ativo = ?, email = ? WHERE login = ?",
+            (novo_nome, novo_perfil, novo_ativo, novo_email, login),
         )
         if novo_ativo == 0:
             con.execute("DELETE FROM sessoes WHERE login = ?", (login,))
         con.commit()
     return None
+
+
+def trocar_senha(login: str, senha_atual: str, senha_nova: str) -> str | None:
+    login = (login or "").strip().casefold()[:40]
+    if len(senha_nova or "") < 3:
+        return "A nova senha precisa ter pelo menos 3 caracteres."
+    with conectar() as con:
+        row = con.execute("SELECT * FROM usuarios WHERE login = ?", (login,)).fetchone()
+        if row is None:
+            return "Usuário não encontrado."
+        if not conferir_senha(senha_atual or "", row["salt"], row["senha_hash"]):
+            return "Senha atual não confere."
+        salt, digest = hash_senha(senha_nova)
+        con.execute(
+            "UPDATE usuarios SET senha_hash = ?, salt = ? WHERE login = ?",
+            (digest, salt, login),
+        )
+        con.commit()
+    return None
+
+
+def preferencias(login: str) -> dict:
+    login = (login or "").strip().casefold()[:40]
+    with conectar() as con:
+        row = con.execute(
+            "SELECT sons, onboarding_ok FROM preferencias WHERE login = ?", (login,)
+        ).fetchone()
+    if row is None:
+        return {"sons": 1, "onboarding_ok": 0}
+    return {"sons": int(row["sons"]), "onboarding_ok": int(row["onboarding_ok"])}
+
+
+def salvar_preferencias(login: str, *, sons: int | None = None, onboarding_ok: int | None = None) -> None:
+    login = (login or "").strip().casefold()[:40]
+    atual = preferencias(login)
+    novo_sons = atual["sons"] if sons is None else (1 if int(sons) else 0)
+    novo_onb = atual["onboarding_ok"] if onboarding_ok is None else (1 if int(onboarding_ok) else 0)
+    with conectar() as con:
+        con.execute(
+            """
+            INSERT INTO preferencias (login, sons, onboarding_ok, atualizado_em)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(login) DO UPDATE SET
+              sons = excluded.sons,
+              onboarding_ok = excluded.onboarding_ok,
+              atualizado_em = excluded.atualizado_em
+            """,
+            (login, novo_sons, novo_onb, time.time()),
+        )
+        con.commit()
+
+
+def alerta_ja_enviado(chave: str, horas: float = 24) -> bool:
+    with conectar() as con:
+        row = con.execute(
+            "SELECT enviado_em FROM alertas_estoque WHERE chave = ?", (chave,)
+        ).fetchone()
+    if row is None:
+        return False
+    return float(row["enviado_em"]) > time.time() - horas * 3600
+
+
+def registrar_alerta(chave: str, material: str, detalhe: str = "") -> None:
+    with conectar() as con:
+        con.execute(
+            """
+            INSERT INTO alertas_estoque (chave, material, enviado_em, detalhe)
+            VALUES (?, ?, ?, ?)
+            ON CONFLICT(chave) DO UPDATE SET
+              material = excluded.material,
+              enviado_em = excluded.enviado_em,
+              detalhe = excluded.detalhe
+            """,
+            (chave, material, time.time(), detalhe[:300]),
+        )
+        con.commit()
 
 
 def lancar_producao(dia: str, quantidade: int, observacao: str, login: str) -> str | None:
@@ -484,7 +672,17 @@ def autenticar(login: str, senha: str) -> tuple[dict | None, str | None]:
         return None, "Usuário ou senha não conferem."
     if not ativo:
         return None, "Este usuário está desativado."
-    return {"login": row["login"], "nome": row["nome"], "perfil": row["perfil"]}, None
+    email = ""
+    try:
+        email = row["email"] or ""
+    except Exception:
+        email = ""
+    return {
+        "login": row["login"],
+        "nome": row["nome"],
+        "perfil": row["perfil"],
+        "email": email,
+    }, None
 
 
 def abrir_sessao(login: str) -> str:
@@ -514,7 +712,7 @@ def usuario_da_sessao(token: str | None) -> dict | None:
     with conectar() as con:
         row = con.execute(
             """
-            SELECT u.login, u.nome, u.perfil, u.ativo, s.expira
+            SELECT u.login, u.nome, u.perfil, u.ativo, u.email, s.expira
             FROM sessoes s
             JOIN usuarios u ON u.login = s.login
             WHERE s.token = ?
@@ -526,7 +724,17 @@ def usuario_da_sessao(token: str | None) -> dict | None:
                 con.execute("DELETE FROM sessoes WHERE token = ?", (token,))
                 con.commit()
             return None
-    return {"login": row["login"], "nome": row["nome"], "perfil": row["perfil"]}
+    email = ""
+    try:
+        email = row["email"] or ""
+    except Exception:
+        email = ""
+    return {
+        "login": row["login"],
+        "nome": row["nome"],
+        "perfil": row["perfil"],
+        "email": email,
+    }
 
 
 def ler_estado() -> dict:
