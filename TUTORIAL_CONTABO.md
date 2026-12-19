@@ -67,20 +67,81 @@ Na primeira vez digite `yes`. A senha **não aparece** enquanto você digita —
 
 Se o SSH falhar, use o **VNC** do painel Contabo (console de emergência).
 
-### 5. Firewall da Contabo (obrigatório se estiver ligado)
+### 5. Firewall da Contabo
 
-No painel: **Network Services → Firewalling**.
+A senha **root** é a do servidor. O firewall fica no **painel da conta**, e são duas coisas separadas.
 
-1. Crie um firewall.
-2. Regras de entrada **ACCEPT / TCP**, origem **Any**:
-   - porta **22** (SSH)
-   - porta **80** (HTTP)
-   - porta **443** (HTTPS)
-3. Aba **Active VPS/VDS**: associe o seu VPS a esse firewall.
+A Contabo deixa todas as portas abertas enquanto **nenhum** firewall estiver associado ao VPS. Se a tela de criar firewall travar, pule esta etapa e siga para o SSH. O instalador do painel PUNX liga o firewall do próprio Ubuntu (`ufw`) e libera 22, 80 e 443.
 
-Por padrão o firewall da Contabo **bloqueia tudo** que não estiver numa regra ACCEPT. Sem 80/443 o site não abre.
+O firewall da Contabo só entra em ação **depois** que o VPS é associado a ele. A partir daí, tudo que não tiver regra é bloqueado. Por isso as regras vêm **antes** de associar o servidor.
 
-[Firewall Contabo](https://help.contabo.com/en/support/solutions/articles/103000390430-firewall-what-is-it-and-how-does-it-protect-my-vps-vds-)
+Documentação: [Firewall Contabo](https://help.contabo.com/en/support/solutions/articles/103000390430-firewall-what-is-it-and-how-does-it-protect-my-vps-vds-) · [Portas liberadas por padrão](https://help.contabo.com/en/support/solutions/articles/103000406861-managing-port-access-and-os-level-firewall-on-your-server)
+
+#### 5.1 Abra a página certa
+
+1. Entre em [https://new.contabo.com](https://new.contabo.com) ou [https://my.contabo.com](https://my.contabo.com). Use a senha do **painel**, a mesma do login da conta. A senha root do servidor não abre esta tela.
+2. No menu da esquerda, abra **Network Services**.
+3. Clique em **Firewall** (em alguns textos da Contabo o item aparece como **Firewalling**).
+4. O botão grande **Create** do topo do painel abre a loja para comprar outro servidor. Para o firewall, use o botão da própria página de Firewall.
+
+Se o menu estiver em outro idioma, troque o idioma na barra de cima e procure de novo **Network Services → Firewall**.
+
+#### 5.2 Crie o firewall (ainda sem regras)
+
+Nesta primeira tela você só dá um nome. As portas vêm no passo seguinte.
+
+1. Clique em **Create firewall** / **Create a new firewall**.
+2. Em **Name**, digite: `punx-fabrica`
+3. Em **Description**, pode deixar vazio ou escrever `Painel PUNX`.
+4. Clique em **Create firewall**.
+5. Volte à lista. O nome `punx-fabrica` precisa aparecer. **Clique no nome** para abrir os detalhes.
+
+Se o botão não gravar:
+
+- Confira se o campo **Name** está preenchido.
+- Use só letras, números e hífen: `punx-fabrica`.
+- Atualize a página (`F5`) e tente de novo.
+- Troque de navegador ou abra uma janela anônima.
+- Confirme que você está logado como dono da conta. Um usuário convidado pode não ter permissão.
+
+#### 5.3 Crie as 3 regras de entrada
+
+Abra o firewall clicando no nome. Na área **Inbound Rules**:
+
+1. Clique em **Add rule to firewall**.
+2. Preencha a primeira regra assim:
+
+| Campo | O que escolher |
+| --- | --- |
+| Type of Traffic | **SSH** (ou Custom) |
+| Protocol | **TCP** |
+| Port(s) | `22` |
+| Source(s) | **Any** |
+
+3. Clique em **Add Rule**.
+4. Repita **Add rule to firewall** mais duas vezes:
+
+| Para | Type of Traffic | Protocol | Port(s) | Source(s) |
+| --- | --- | --- | --- | --- |
+| Site sem cadeado | **HTTP** ou Custom | **TCP** | `80` | **Any** |
+| Site com cadeado | **HTTPS** | **TCP** | `443` | **Any** |
+
+A Contabo também aceita as três portas numa regra só, no campo Port(s): `22,80,443`, protocolo **TCP**, origem **Any**. Três regras separadas ficam mais fáceis de conferir.
+
+A regra permanente **DROP** que já aparece na lista é da própria Contabo. Ela fica. As regras novas são as de liberação (**Accept**).
+
+#### 5.4 Só então associe o VPS
+
+1. Dentro do firewall `punx-fabrica`, abra a aba **Active VPS/VDS**.
+2. Adicione o seu servidor.
+3. Clique em **Save** / salvar.
+4. Confira se o VPS aparece nessa aba.
+
+Faça isso **depois** das regras 22, 80 e 443. Se o VPS for associado antes, o SSH e o site param na hora. Nesse caso: tire o VPS dessa aba, ou na lista de firewalls use o ícone **X** em **Quick Action** para desativar o firewall. O console **VNC** do painel continua funcionando mesmo com o firewall ligado.
+
+#### 5.5 Se preferir pular o firewall da Contabo
+
+Pode seguir direto para o SSH. Sem firewall associado, a Contabo não bloqueia as portas. Depois da instalação, o Ubuntu fica com `ufw` liberando só 22, 80 e 443.
 
 ### 6. O que mais o painel Contabo faz
 
@@ -202,7 +263,7 @@ Confira o nome real com `docker volume ls` (procure `punx_dados`). Se o volume s
 - [ ] Entrei em `my.contabo.com` e o VPS está **Running**
 - [ ] Ubuntu instalado, senha root guardada
 - [ ] SSH funciona (`ssh root@IP`)
-- [ ] Firewall Contabo libera 22, 80 e 443 **e** o VPS está associado ao firewall
+- [ ] Se criou o firewall da Contabo: regras 22, 80 e 443 existem **antes** de associar o VPS. Se não conseguiu criar, o firewall da Contabo ficou sem associação e o SSH segue liberado
 - [ ] `instalar.sh` terminou sem erro
 - [ ] `http://IP` (ou `https://dominio`) abre o login PUNX
 - [ ] Admin criado **uma** vez
@@ -215,7 +276,9 @@ Confira o nome real com `docker volume ls` (procure `punx_dados`). Se o volume s
 
 | Sintoma | O que fazer |
 | --- | --- |
-| Site não abre | Firewall Contabo sem 80/443; ou Docker parado (`docker ps`) |
+| Não consigo criar o firewall | Name preenchido (`punx-fabrica`); página **Network Services → Firewall**; ou pule esta etapa e siga no SSH |
+| SSH parou depois do firewall | VPS associado sem a regra 22. Tire o VPS da aba **Active VPS/VDS** ou desative o firewall no **X** |
+| Site não abre | Firewall Contabo associado sem 80/443; ou Docker parado (`docker ps`) |
 | Abre só com `:8501` | Você subiu o `docker-compose.yml` antigo. Use `deploy/contabo/docker-compose.yml` |
 | Pede para criar admin de novo | Volume apagado (reinstall do VPS). Restaure o backup |
 | HTTPS não sai | DNS A ainda não aponta para o IP; espere alguns minutos e veja os logs do Caddy |
