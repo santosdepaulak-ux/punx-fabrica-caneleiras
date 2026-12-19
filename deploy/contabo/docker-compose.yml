@@ -1,0 +1,40 @@
+name: punx
+
+services:
+  painel:
+    build:
+      context: ../..
+      dockerfile: Dockerfile
+    expose:
+      - "8501"
+    env_file:
+      - ../../.env
+    environment:
+      FABRICA_DATA: /data
+      PORT: "8501"
+      FABRICA_HTTPS: ${FABRICA_HTTPS:-0}
+      PUBLIC_BASE_URL: ${PUBLIC_BASE_URL:-}
+    volumes:
+      - punx_dados:/data
+    restart: unless-stopped
+
+  caddy:
+    image: caddy:2
+    depends_on:
+      - painel
+    ports:
+      - "80:80"
+      - "443:443"
+      - "443:443/udp"
+    environment:
+      DOMINIO: ${DOMINIO:-:80}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy_data:/data
+      - caddy_config:/config
+    restart: unless-stopped
+
+volumes:
+  punx_dados:
+  caddy_data:
+  caddy_config:

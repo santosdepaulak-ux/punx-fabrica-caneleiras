@@ -1,0 +1,11 @@
+# Caddy: HTTPS automático (Let's Encrypt) quando DOMINIO aponta para o IP do VPS.
+# Sem domínio, use DOMINIO=:80 no .env — o site abre em http://IP-DO-SERVIDOR
+
+{$DOMINIO} {
+	encode gzip
+	reverse_proxy painel:8501
+	header {
+		X-Content-Type-Options nosniff
+		Referrer-Policy same-origin
+	}
+}

@@ -23,7 +23,7 @@ copy .env.example .env
 docker compose up -d --build
 ```
 
-Veja também **[HOSTING.md](HOSTING.md)** e **[TUTORIAL_DOMINIO.md](TUTORIAL_DOMINIO.md)**.
+Veja também **[HOSTING.md](HOSTING.md)**, **[TUTORIAL_DOMINIO.md](TUTORIAL_DOMINIO.md)** e **[TUTORIAL_CONTABO.md](TUTORIAL_CONTABO.md)** (VPS Contabo com HTTPS).
 
 ### E-mail, WhatsApp e backup (opcional)
 

@@ -84,22 +84,18 @@ Cloudflare (DNS + HTTPS): [https://dash.cloudflare.com](https://dash.cloudflare.
 
 ---
 
-## Opção D — VPS barato no Brasil (mais controle)
+## Opção D — VPS Contabo (recomendado se você já assinou)
 
-1. Contrate Hostinger VPS ou Contabo.
-2. Instale Docker.
-3. Neste projeto:
+Siga o passo a passo completo em **[TUTORIAL_CONTABO.md](TUTORIAL_CONTABO.md)**:
 
-```bash
-cp .env.example .env
-# edite FABRICA_SECRET
-docker compose up -d --build
-```
+1. Instale Ubuntu no painel Contabo.
+2. Entre por SSH (`ssh root@IP`).
+3. Rode `bash deploy/contabo/instalar.sh`.
+4. Abra `http://IP` ou, com domínio, `https://seu-dominio`.
 
-4. Abra `http://IP-DO-SERVIDOR:8501`.
-5. (Opcional) Nginx + Let’s Encrypt para `https://seudominio.com` e `FABRICA_HTTPS=1`.
+O Caddy na frente do painel cuida do HTTPS. Os dados ficam no volume Docker `punx_punx_dados`.
 
-Guia complementar: [HOSTING.md](HOSTING.md)
+Hostinger ou outro VPS: mesmo compose em `deploy/contabo/`. Guia geral: [HOSTING.md](HOSTING.md)
 
 ---
 

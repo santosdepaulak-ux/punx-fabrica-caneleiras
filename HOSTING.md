@@ -53,7 +53,7 @@ Coloque um proxy (Nginx/Caddy) na frente com HTTPS e defina `FABRICA_HTTPS=1`.
 | **Render** | Grátis limitado / pago barato | Sobe a partir do Docker. No plano grátis o disco pode apagar ao dormir — use plano pago pequeno se precisar guardar os números. |
 | **Railway** | Crédito mensal + barato | Docker fácil. Anexe um volume para `/data`. |
 | **Fly.io** | Grátis generoso / barato | Bom para app pequeno com volume. |
-| **Hostinger VPS** ou **Contabo** | ~R$ 20–40/mês | VPS simples no Brasil/Europa: você instala Docker e cola o `docker compose up`. |
+| **Hostinger VPS** ou **Contabo** | ~R$ 20–40/mês | VPS com Docker. Na Contabo use o guia **[TUTORIAL_CONTABO.md](TUTORIAL_CONTABO.md)** (`deploy/contabo/`). |
 | **PythonAnywhere** | Grátis limitado | Só se adaptar o WSGI; para este projeto o caminho mais fácil é VPS + Docker. |
 
 ### Melhor custo-benefício na prática
